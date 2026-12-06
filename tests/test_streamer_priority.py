@@ -1,7 +1,8 @@
 import unittest
 from types import SimpleNamespace
-from unittest.mock import AsyncMock
+from unittest.mock import AsyncMock, Mock
 
+from core.constants import State
 from core.settings import normalize_streamer
 from network.twitch import Twitch
 from models.channel import Channel
@@ -32,13 +33,42 @@ class StreamerPriorityTests(unittest.IsolatedAsyncioTestCase):
         self.assertLess(client.get_priority(preferred), client.get_priority(ordinary))
         self.assertLess(client.get_priority(higher_game), client.get_priority(preferred))
 
-    def test_idle_streamer_never_displaces_drop_farming(self) -> None:
+    def test_idle_streamer_never_displaces_drop_or_badge_farming(self) -> None:
         client = self.client()
         current = SimpleNamespace(game="priority-game", _login="ordinary", online=True)
         idle = SimpleNamespace(game=None, _login="example_streamer", online=True)
         client.watching_channel = SimpleNamespace(get_with_default=lambda _default: current)
         client.can_watch = lambda channel: channel is current
         self.assertFalse(client.should_idle_switch(idle))
+
+    def test_drop_channel_displaces_idle_streamer(self) -> None:
+        client = self.client()
+        idle = SimpleNamespace(game=None, _login="example_streamer", online=True)
+        drop_channel = SimpleNamespace(
+            game="priority-game", _login="drop_channel", online=True, acl_based=False
+        )
+        client.watching_channel = SimpleNamespace(get_with_default=lambda _default: idle)
+        client.can_watch = lambda channel: channel is drop_channel
+        self.assertTrue(client.should_switch(drop_channel))
+
+    def test_offline_preferred_streamer_is_not_an_idle_candidate(self) -> None:
+        client = self.client()
+        offline = SimpleNamespace(_login="example_streamer", online=False)
+        self.assertFalse(client.can_idle_watch(offline))
+        self.assertFalse(client.should_idle_switch(offline))
+
+    def test_watched_streamer_drop_change_requests_failover(self) -> None:
+        client = self.client()
+        channel = SimpleNamespace(name="ExampleStreamer", display=Mock())
+        before = SimpleNamespace(game="priority-game", drops_enabled=True)
+        after = SimpleNamespace(game="priority-game", drops_enabled=False)
+        client.watching_channel = SimpleNamespace(get_with_default=lambda _default: channel)
+        client.can_watch = Mock(return_value=False)
+        client.can_idle_watch = Mock(return_value=True)
+        client.change_state = Mock()
+        client.print = Mock()
+        client.on_channel_update(channel, before, after)
+        client.change_state.assert_called_once_with(State.CHANNEL_SWITCH)
 
     async def test_resolves_configured_streamer_channels(self) -> None:
         client = self.client()

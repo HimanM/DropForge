@@ -1478,7 +1478,15 @@ class Twitch:
             # check if the watching channel was the one updated
             if watching_channel is not None and watching_channel == channel:
                 # NOTE: In these cases, channel was the watching channel
-                if not (self.can_watch(channel) or self.can_idle_watch(channel)):
+                can_watch = self.can_watch(channel)
+                eligibility_changed = (
+                    stream_after is None
+                    or stream_before.game != stream_after.game
+                    or stream_before.drops_enabled != stream_after.drops_enabled
+                )
+                if not can_watch and (
+                    not self.can_idle_watch(channel) or eligibility_changed
+                ):
                     # we can't watch it anymore
                     if stream_after is None:
                         # Channel going OFFLINE
@@ -1492,7 +1500,7 @@ class Twitch:
                         )
                     self.change_state(State.CHANNEL_SWITCH)
                 else:
-                    # Channel stays ONLINE, and we can still watch it - no change
+                    # Channel stays ONLINE, and either drop or idle watching still applies.
                     pass
             # NOTE: In these cases, it wasn't the watching channel
             elif stream_after is None:
