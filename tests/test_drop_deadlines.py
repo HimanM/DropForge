@@ -66,9 +66,32 @@ class DeadlineSwitchTests(unittest.IsolatedAsyncioTestCase):
         channel = SimpleNamespace(online=True, name="TestChannel", send_watch=AsyncMock())
         client = SimpleNamespace(settings=SimpleNamespace(skip_unfinishable_drops=True),
             watching_channel=SimpleNamespace(get=AsyncMock(side_effect=[channel, asyncio.CancelledError()])),
-            can_watch=Mock(return_value=False), stop_watching=Mock(), change_state=Mock(), print=Mock())
+            can_watch=Mock(return_value=False), can_idle_watch=Mock(return_value=False),
+            stop_watching=Mock(), change_state=Mock(), print=Mock())
         with self.assertRaises(asyncio.CancelledError):
             await Twitch._watch_loop.__wrapped__(client)
         channel.send_watch.assert_not_awaited()
         client.stop_watching.assert_called_once()
         client.change_state.assert_called_once_with(State.GAMES_UPDATE)
+
+    async def test_idle_streamer_is_not_rejected_as_an_unfinishable_drop(self):
+        channel = SimpleNamespace(
+            online=True, name="ExampleStreamer", _stream=None, send_watch=AsyncMock()
+        )
+        client = SimpleNamespace(
+            settings=SimpleNamespace(skip_unfinishable_drops=True),
+            watching_channel=SimpleNamespace(
+                get=AsyncMock(side_effect=[channel, asyncio.CancelledError()])
+            ),
+            can_watch=Mock(return_value=False),
+            can_idle_watch=Mock(return_value=True),
+            stop_watching=Mock(),
+            change_state=Mock(),
+            print=Mock(),
+            _watch_sleep=AsyncMock(),
+        )
+        with self.assertRaises(asyncio.CancelledError):
+            await Twitch._watch_loop.__wrapped__(client)
+        channel.send_watch.assert_awaited_once()
+        client.stop_watching.assert_not_called()
+        client.change_state.assert_not_called()
