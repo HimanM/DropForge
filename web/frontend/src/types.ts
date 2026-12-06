@@ -59,6 +59,7 @@ export type Channel = {
 
 export type Settings = {
   priority: string[]
+  streamers: string[]
   exclude: string[]
   available_games: string[]
   priority_mode: string

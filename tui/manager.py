@@ -10,6 +10,7 @@ from yarl import URL
 
 from core.constants import PriorityMode, State
 from core.exceptions import ExitRequest
+from core.settings import normalize_streamer
 from core.translate import _
 from tui.state import (
     CampaignSnapshot,
@@ -389,6 +390,7 @@ class TUIManager:
         settings = self._twitch.settings
         priority_mode = getattr(settings, "priority_mode", PriorityMode.PRIORITY_ONLY)
         self.state.priority = list(getattr(settings, "priority", []))
+        self.state.streamers = list(getattr(settings, "streamers", []))
         self.state.exclude = sorted(getattr(settings, "exclude", []))
         self.state.priority_mode = self.PRIORITY_MODE_LABELS.get(
             priority_mode,
@@ -405,6 +407,7 @@ class TUIManager:
         self.state.settings_text = (
             f"Mode: {self.state.priority_mode} | "
             f"Priority: {len(self.state.priority)} | "
+            f"Streamers: {len(self.state.streamers)} | "
             f"Exclude: {len(self.state.exclude)} | "
             f"Farm unlinked: {self.state.farm_unlinked} | "
             f"Badges/emotes: {self.state.enable_badges_emotes} | "
@@ -434,6 +437,9 @@ class TUIManager:
             on_remove_priority_game=self._remove_priority_game,
             on_remove_exclude_game=self._remove_exclude_game,
             on_move_priority_game=self._move_priority_game,
+            on_add_streamer=self._add_streamer,
+            on_remove_streamer=self._remove_streamer,
+            on_move_streamer=self._move_streamer,
             on_set_priority_mode=self._set_priority_mode,
             on_set_farm_unlinked=self._set_farm_unlinked,
             on_set_badges_emotes=self._set_badges_emotes,
@@ -609,6 +615,31 @@ class TUIManager:
         priority.pop(old_idx)
         priority.insert(new_idx, game_name)
         self._save_settings_update(f"Moved {game_name}.")
+
+    def _add_streamer(self, value: str) -> None:
+        try:
+            login = normalize_streamer(value)
+        except ValueError as exc:
+            self.print(str(exc))
+            return
+        if login not in self._twitch.settings.streamers:
+            self._twitch.settings.streamers.append(login)
+            self._save_settings_update(f"Added @{login} to streamer priority.")
+
+    def _remove_streamer(self, login: str) -> None:
+        if login in self._twitch.settings.streamers:
+            self._twitch.settings.streamers.remove(login)
+            self._save_settings_update(f"Removed @{login} from streamer priority.")
+
+    def _move_streamer(self, login: str, offset: int) -> None:
+        streamers = self._twitch.settings.streamers
+        if login not in streamers:
+            return
+        old_idx = streamers.index(login)
+        new_idx = max(0, min(len(streamers) - 1, old_idx + offset))
+        if old_idx != new_idx:
+            streamers.insert(new_idx, streamers.pop(old_idx))
+            self._save_settings_update(f"Moved @{login}.")
 
     def _set_priority_mode(self, mode_name: str) -> None:
         for mode, label in self.PRIORITY_MODE_LABELS.items():

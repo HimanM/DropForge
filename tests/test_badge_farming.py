@@ -114,6 +114,14 @@ class BadgeFarmingTests(unittest.TestCase):
         self.assertEqual(item.current_minutes, 30)
         self.assertFalse(item.can_earn())
 
+    def test_zero_delta_server_update_resets_speculative_progress(self) -> None:
+        campaign = _campaign(self.twitch)
+        item = campaign.get_drop("item")
+        assert item is not None
+        item.extra_current_minutes = 3
+        item.update_minutes(item.real_current_minutes)
+        self.assertEqual(item.extra_current_minutes, 0)
+
     def test_mark_badge_complete_persists_and_refreshes_inventory(self) -> None:
         campaign = _campaign(self.twitch)
         watch = campaign.get_drop("watch-badge")

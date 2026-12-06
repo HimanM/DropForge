@@ -48,6 +48,7 @@ DropForge discovers eligible Twitch campaigns, selects a live channel, advances 
 - Supports allowed-channel campaigns and optional ACL bypass for incorrect Twitch channel eligibility data.
 - Can farm unlinked drops when Twitch reports the account-link state incorrectly.
 - Can farm free watch-time badges while priority work is idle. Subscription badges with `0/0` minutes are skipped.
+- Can prefer configured streamers inside a drop category, watch them while drop farming is idle, and claim channel-points bonus popups.
 - Preserves Twitch login, settings, web credentials, and recovery data across updates.
 - Sends formatted Discord webhook notifications for selected priority categories.
 - Includes campaign, category, reward, progress, and channel artwork in the Web UI.
@@ -285,6 +286,10 @@ The CLI supports slash-command autocomplete. Type `/help` for the complete comma
 | `/switch <channel>` | Switch to a listed channel |
 | `/priority add <game>` | Add a priority game |
 | `/priority remove <game>` | Remove a priority game |
+| `/streamer add <channel>` | Add an idle/preferred streamer (name or Twitch URL) |
+| `/streamer remove <channel>` | Remove a preferred streamer |
+| `/streamer bump <channel>` | Move a streamer higher in the list |
+| `/streamer demote <channel>` | Move a streamer lower in the list |
 | `/exclude add <game>` | Exclude a game |
 | `/exclude remove <game>` | Remove an exclusion |
 | `/mode <mode>` | Select `priority-only`, `ending-soonest`, or `low-availability` |
@@ -312,6 +317,7 @@ tdminer
 - **Auto-farm free badges** runs only when priority work is idle and skips subscription badges.
 - **Skip drops that cannot finish** (off by default) skips a reward when its remaining watch time exceeds the time before the earlier of its own or its campaign's expiry. It still farms other finishable rewards and never blocks completed claims. GUI: Advanced settings; TUI: Settings; CLI: `/skip-unfinishable on|off`; web: Settings → Mining. The estimate assumes one watch minute per real minute and can be affected by delayed Twitch progress.
 - **Priority and excluded games** are managed in the dedicated Games page or the desktop Settings tab.
+- **Priority streamers** break ties between eligible channels in the same category. When no drop or free badge can be farmed, the first online streamer in the list is watched instead. Active drop work always wins. Channel-points bonus popups are checked and claimed while watching.
 - Use **Save and reload** after selection changes so the active inventory is rebuilt immediately.
 - Discord Drop notifications follow priority categories. With **Auto-farm free badges** enabled, earned free badges and badge-fallback status are also reported outside the priority list; subscription badges and unrelated item Drops stay filtered out. **Earned Drops and badges** controls completion notifications.
 - In the web **Campaigns** page, choose **Free badges** to browse watch-time badges across categories without changing mining priorities. Zero-minute subscription badges are excluded, and **Finished** shows earned badges even when their campaign still has other rewards.

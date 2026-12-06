@@ -11,6 +11,7 @@ from urllib.parse import urlsplit
 from aiohttp import web
 from yarl import URL
 
+from core.settings import normalize_streamer
 from version import __version__
 from web.auth import AuthStore, PASSWORD_MIN_LENGTH, SESSION_TTL, Session
 from web.controller import MinerController
@@ -92,6 +93,19 @@ def _validate_game_list(value: Any, name: str) -> list[str]:
     if any(not isinstance(game, str) or not game.strip() or len(game) > 100 for game in value):
         raise ValueError(f"{name} contains an invalid game name.")
     return [game.strip() for game in value]
+
+
+def _validate_streamers(value: Any) -> list[str]:
+    if not isinstance(value, list) or len(value) > 50:
+        raise ValueError("streamers must be a list with at most 50 channels.")
+    result: list[str] = []
+    for item in value:
+        if not isinstance(item, str):
+            raise ValueError("streamers contains an invalid channel.")
+        login = normalize_streamer(item)
+        if login not in result:
+            result.append(login)
+    return result
 
 
 def create_app(auth_path: Path, static_path: Path, *, auto_start: bool = True) -> web.Application:
@@ -296,6 +310,8 @@ def create_app(auth_path: Path, static_path: Path, *, auto_start: bool = True) -
                 clean["priority"] = _validate_game_list(body["priority"], "priority")
             if "exclude" in body:
                 clean["exclude"] = _validate_game_list(body["exclude"], "exclude")
+            if "streamers" in body:
+                clean["streamers"] = _validate_streamers(body["streamers"])
             if "priority_mode" in body:
                 if body["priority_mode"] not in manager.PRIORITY_MODE_LABELS.values():
                     raise ValueError("Invalid priority mode.")

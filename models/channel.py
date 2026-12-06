@@ -378,6 +378,21 @@ class Channel:
             stream.drops_enabled = self._check_drops_enabled(available_drops)
         self._stream = stream
 
+    async def claim_bonus(self) -> bool:
+        response = await self._twitch.gql_request(
+            GQL_QUERIES["ChannelPointsContext"].with_variables(
+                {"channelLogin": self._login}
+            )
+        )
+        channel = response.get("data", {}).get("community", {}).get("channel")
+        points = channel.get("self", {}).get("communityPoints") if channel else None
+        claim = points.get("availableClaim") if points else None
+        if not claim:
+            return False
+        await self._twitch.claim_points(channel["id"], claim["id"])
+        self._twitch.print(f"Claimed channel points bonus on {self.name}.")
+        return True
+
     async def get_stream(self) -> Stream | None:
         try:
             response: JsonType = await self._twitch.gql_request(self.stream_gql)

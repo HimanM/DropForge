@@ -61,6 +61,7 @@ jobs:
           python3 -m unittest discover -s tests -p "test_drop_deadlines.py" -v
           python3 -m unittest discover -s tests -p "test_twitch_auth.py" -v
           python3 -m unittest discover -s tests -p "test_channel_watch.py" -v
+          python3 -m unittest discover -s tests -p "test_streamer_priority.py" -v
 
       - name: Compile TUI modules
         run: |

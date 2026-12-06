@@ -33,6 +33,7 @@ if sys.platform == "darwin":
     import AppKit
 
 from core.translate import _
+from core.settings import normalize_streamer
 from core.cache import ImageCache
 from core.exceptions import MinerException, ExitRequest
 from core.utils import resource_path, set_root_icon, webopen, Game, _T
@@ -1943,9 +1944,32 @@ class SettingsPanel:
             exclude_frame, text="❌", command=self.exclude_delete, width=3, style="Large.TButton"
         ).grid(column=0, row=2, columnspan=2, sticky="nsew")
 
+        streamer_frame = ttk.LabelFrame(
+            center_frame, padding=(4, 0, 4, 4), text="Priority streamers"
+        )
+        streamer_frame.grid(column=1, row=2, columnspan=2, sticky="nsew")
+        streamer_frame.columnconfigure(0, weight=1)
+        self._streamer_entry = PlaceholderEntry(
+            streamer_frame, placeholder="example_streamer or Twitch URL", width=30
+        )
+        self._streamer_entry.grid(column=0, row=0, sticky="ew")
+        ttk.Button(
+            streamer_frame, text="➕", command=self.streamer_add, width=3, style="Large.TButton"
+        ).grid(column=1, row=0, sticky="nsew")
+        self._streamer_list = PaddedListbox(
+            streamer_frame, height=5, padding=(1, 0), activestyle="none",
+            selectmode="single", highlightthickness=0, exportselection=False,
+        )
+        self._streamer_list.grid(column=0, row=1, rowspan=3, sticky="nsew")
+        self._streamer_list.insert("end", *self._settings.streamers)
+        streamer_frame.rowconfigure(1, weight=1)
+        ttk.Button(streamer_frame, text="↑", command=partial(self.streamer_move, -1), width=3).grid(column=1, row=1, sticky="nsew")
+        ttk.Button(streamer_frame, text="↓", command=partial(self.streamer_move, 1), width=3).grid(column=1, row=2, sticky="nsew")
+        ttk.Button(streamer_frame, text="❌", command=self.streamer_delete, width=3).grid(column=1, row=3, sticky="nsew")
+
         # Reload button
         reload_frame = ttk.Frame(center_frame)
-        reload_frame.grid(column=0, row=2, columnspan=3, pady=4)
+        reload_frame.grid(column=0, row=3, columnspan=3, pady=4)
         ttk.Label(reload_frame, text=_("gui", "settings", "reload_text")).grid(column=0, row=0)
         ttk.Button(
             reload_frame,
@@ -1967,6 +1991,7 @@ class SettingsPanel:
     def clear_selection(self) -> None:
         self._priority_list.selection_clear(0, "end")
         self._exclude_list.selection_clear(0, "end")
+        self._streamer_list.selection_clear(0, "end")
 
     def update_dark_mode(self) -> None:
         self._settings.dark_mode = bool(self._vars["dark_mode"].get())
@@ -2212,6 +2237,43 @@ class SettingsPanel:
             self._settings.exclude.discard(item)
             self._settings.alter()
             self.update_excluded_choices()
+
+    def _streamer_idx(self) -> int | None:
+        selection = self._streamer_list.curselection()
+        return selection[0] if selection else None
+
+    def streamer_add(self) -> None:
+        try:
+            login = normalize_streamer(self._streamer_entry.get())
+        except ValueError as exc:
+            messagebox.showerror("Invalid streamer", str(exc), parent=self._streamer_entry)
+            return
+        self._streamer_entry.clear()
+        if login not in self._settings.streamers:
+            self._settings.streamers.append(login)
+            self._streamer_list.insert("end", login)
+            self._settings.alter()
+
+    def streamer_move(self, offset: int) -> None:
+        idx = self._streamer_idx()
+        if idx is None:
+            return
+        new_idx = max(0, min(len(self._settings.streamers) - 1, idx + offset))
+        if idx == new_idx:
+            return
+        login = self._settings.streamers.pop(idx)
+        self._settings.streamers.insert(new_idx, login)
+        self._streamer_list.delete(idx)
+        self._streamer_list.insert(new_idx, login)
+        self._streamer_list.selection_set(new_idx)
+        self._settings.alter()
+
+    def streamer_delete(self) -> None:
+        idx = self._streamer_idx()
+        if idx is not None:
+            self._streamer_list.delete(idx)
+            del self._settings.streamers[idx]
+            self._settings.alter()
 
 
 class HelpTab:
@@ -2503,10 +2565,12 @@ class GUIManager:
         Not ideal, but the simplest way to avoid threads, thread safety,
         loop.call_soon_threadsafe, futures and all of that.
         """
-        update = self._root.update
+        do_one_event = self._root.dooneevent
+        dont_wait = 1 << 1
         while True:
             try:
-                update()
+                while do_one_event(dont_wait):
+                    pass
             except tk.TclError:
                 # root has been destroyed
                 break
@@ -2751,6 +2815,9 @@ class GUIManager:
             bg=surface, fg=fg, sel_bg=sel_bg, sel_fg=sel_fg
         )
         self.settings._exclude_list.configure_theme(
+            bg=surface, fg=fg, sel_bg=sel_bg, sel_fg=sel_fg
+        )
+        self.settings._streamer_list.configure_theme(
             bg=surface, fg=fg, sel_bg=sel_bg, sel_fg=sel_fg
         )
         # Inventory canvas

@@ -151,6 +151,10 @@ class PortableCLIManager(TUIManager):
         "/priority demote",
         "/exclude add",
         "/exclude remove",
+        "/streamer add",
+        "/streamer remove",
+        "/streamer bump",
+        "/streamer demote",
         "/mode",
         "/mode priority-only",
         "/mode ending-soonest",
@@ -388,6 +392,8 @@ class PortableCLIManager(TUIManager):
             self._handle_priority(rest)
         elif command == "exclude":
             self._handle_exclude(rest)
+        elif command == "streamer":
+            self._handle_streamer(rest)
         elif command == "mode":
             self._handle_mode(rest)
         elif command == "filter":
@@ -420,6 +426,8 @@ class PortableCLIManager(TUIManager):
             return [game for game in self.state.available_games if game not in existing]
         if command == "/exclude remove":
             return list(self.state.exclude)
+        if command in {"/streamer remove", "/streamer bump", "/streamer demote"}:
+            return list(self.state.streamers)
         if command == "/switch":
             return [channel.name for channel in self.state.channels.values()]
         if command in {"/farm-unlinked", "/badges", "/auto-badges", "/skip-unfinishable", "/trust-allowed", "/filter not-linked", "/filter upcoming", "/filter expired", "/filter excluded", "/filter finished"}:
@@ -497,6 +505,19 @@ class PortableCLIManager(TUIManager):
         else:
             self.print("Usage: /exclude add <game> or /exclude remove <game>")
 
+    def _handle_streamer(self, rest: str) -> None:
+        action, _, login = rest.partition(" ")
+        if action == "add":
+            self._add_streamer(login)
+        elif action == "remove":
+            self._remove_streamer(login.lower().removeprefix("@"))
+        elif action in {"bump", "up"}:
+            self._move_streamer(login.lower().removeprefix("@"), -1)
+        elif action in {"demote", "down"}:
+            self._move_streamer(login.lower().removeprefix("@"), 1)
+        else:
+            self.print("Usage: /streamer <add|remove|bump|demote> <channel>")
+
     def _handle_mode(self, mode: str) -> None:
         labels = {
             "priority-only": self.PRIORITY_MODE_LABELS[PriorityMode.PRIORITY_ONLY],
@@ -548,6 +569,8 @@ class PortableCLIManager(TUIManager):
             ("/priority demote <game>", "Move a game down in the priority list"),
             ("/exclude add <game>", "Add a game to the exclude list"),
             ("/exclude remove <game>", "Remove a game from the exclude list"),
+            ("/streamer add <channel>", "Add an idle/preferred Twitch channel"),
+            ("/streamer remove <channel>", "Remove a preferred Twitch channel"),
             ("/mode <mode>", "Set priority mode: priority-only, ending-soonest, low-availability"),
             ("/filter <name> <on|off>", "Toggle filters: not-linked, upcoming, expired, excluded, finished"),
             ("/farm-unlinked on|off", "Enable/disable farming unlinked drops (priority-only mode)"),
@@ -1028,10 +1051,25 @@ class PortableCLIManager(TUIManager):
                     etable.add_row(game)
                 console.print(etable)
 
+        if self.state.streamers:
+            console.print()
+            stable = Table(
+                title=f"[bold {_C_AMBER}]Streamer Priority[/]",
+                box=box.SIMPLE,
+                border_style=_C_PANEL_BORDER,
+                show_header=True,
+            )
+            stable.add_column("#", width=3, style=_C_DIM)
+            stable.add_column("Channel", style="bold")
+            for idx, login in enumerate(self.state.streamers, start=1):
+                stable.add_row(str(idx), f"@{login}")
+            console.print(stable)
+
         console.print()
         console.print(Text("  /priority add <game>  /priority remove <game>", style=_C_DIM))
         console.print(Text("  /priority bump <game>  /priority demote <game>", style=_C_DIM))
         console.print(Text("  /exclude add <game>  /mode <name>", style=_C_DIM))
+        console.print(Text("  /streamer add <channel>  /streamer remove <channel>", style=_C_DIM))
         console.print(Text("  /farm-unlinked on|off  /badges on|off  /auto-badges on|off", style=_C_DIM))
         console.print(Text("  /skip-unfinishable on|off", style=_C_DIM))
         console.print(Text("  /trust-allowed on|off", style=_C_DIM))

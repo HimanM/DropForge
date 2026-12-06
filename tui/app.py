@@ -8,7 +8,7 @@ from textual.app import App, ComposeResult, ScreenStackError
 from textual.containers import Horizontal, Vertical
 from textual.css.query import NoMatches
 from textual.widget import Widget
-from textual.widgets import Checkbox, Select
+from textual.widgets import Checkbox, Input, Select
 from textual.widgets._button import Button
 from textual.widgets._data_table import DataTable
 from textual.widgets._footer import Footer
@@ -168,6 +168,9 @@ class TwitchDropsTUI(App[None]):
         on_set_auto_farm_badges: abc.Callable[[bool], None],
         on_set_skip_unfinishable_drops: abc.Callable[[bool], None],
         on_set_trust_allowed_channels: abc.Callable[[bool], None],
+        on_add_streamer: abc.Callable[[str], None] = lambda _value: None,
+        on_remove_streamer: abc.Callable[[str], None] = lambda _value: None,
+        on_move_streamer: abc.Callable[[str, int], None] = lambda _value, _offset: None,
         on_invalidate_auth: abc.Callable[[], None] = lambda: None,
         on_ready: abc.Callable[[], None] | None = None,
     ) -> None:
@@ -184,6 +187,9 @@ class TwitchDropsTUI(App[None]):
         self._on_remove_priority_game = on_remove_priority_game
         self._on_remove_exclude_game = on_remove_exclude_game
         self._on_move_priority_game = on_move_priority_game
+        self._on_add_streamer = on_add_streamer
+        self._on_remove_streamer = on_remove_streamer
+        self._on_move_streamer = on_move_streamer
         self._on_set_priority_mode = on_set_priority_mode
         self._on_set_farm_unlinked = on_set_farm_unlinked
         self._on_set_badges_emotes = on_set_badges_emotes
@@ -283,6 +289,15 @@ class TwitchDropsTUI(App[None]):
                             yield Label("Exclude")
                             yield DataTable(id="exclude-table")
                             yield Button("remove", id="remove-exclude", compact=True, flat=True)
+                        with Vertical(classes="compact-panel grow"):
+                            yield Label("Priority streamers")
+                            yield Input(placeholder="example_streamer or Twitch URL", id="streamer-input")
+                            yield Button("add", id="add-streamer", compact=True, flat=True)
+                            yield DataTable(id="streamer-table")
+                            with Horizontal(classes="action-row"):
+                                yield Button("bump", id="streamer-up", compact=True, flat=True)
+                                yield Button("demote", id="streamer-down", compact=True, flat=True)
+                                yield Button("remove", id="remove-streamer", compact=True, flat=True)
             with TabPane("Logs", id="logs-tab"):
                 yield Log(id="full-log", highlight=True)
         yield Footer()
@@ -317,6 +332,10 @@ class TwitchDropsTUI(App[None]):
         exclude = self.query_one("#exclude-table", DataTable)
         exclude.cursor_type = "row"
         exclude.add_columns("Game")
+
+        streamers = self.query_one("#streamer-table", DataTable)
+        streamers.cursor_type = "row"
+        streamers.add_columns("#", "Channel")
 
     def _refresh_later(self, callback: abc.Callable[[], None]) -> None:
         if self.is_running and self._ready_for_refresh:
@@ -518,6 +537,12 @@ class TwitchDropsTUI(App[None]):
             for game in self.state.exclude:
                 exclude.add_row(game, key=game)
 
+        streamers = self._widget("#streamer-table", DataTable)
+        if streamers is not None:
+            streamers.clear()
+            for idx, login in enumerate(self.state.streamers, start=1):
+                streamers.add_row(str(idx), f"@{login}", key=login)
+
     def _set_checkbox(self, selector: str, value: bool) -> None:
         checkbox = self._widget(selector, Checkbox)
         if checkbox is not None and checkbox.value != value:
@@ -608,6 +633,22 @@ class TwitchDropsTUI(App[None]):
             game = self._selected_table_key("#priority-table")
             if game:
                 self._on_move_priority_game(game, 1)
+        elif button_id == "add-streamer":
+            entry = self._widget("#streamer-input", Input)
+            if entry is not None and entry.value.strip():
+                self._on_add_streamer(entry.value)
+                entry.value = ""
+        elif button_id in {"streamer-up", "streamer-down", "remove-streamer"}:
+            login = self._selected_table_key("#streamer-table")
+            if login and button_id == "remove-streamer":
+                self._on_remove_streamer(login)
+            elif login:
+                self._on_move_streamer(login, -1 if button_id == "streamer-up" else 1)
+
+    def on_input_submitted(self, event: Input.Submitted) -> None:
+        if event.input.id == "streamer-input" and event.value.strip():
+            self._on_add_streamer(event.value)
+            event.input.value = ""
 
     def on_select_changed(self, event: Select.Changed) -> None:
         if self._syncing_settings:

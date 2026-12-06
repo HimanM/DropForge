@@ -494,20 +494,28 @@ function Channels({ state, busy, onSelect }: { state: MinerState; busy: string; 
 }
 
 function GameRules({ draft, dirty, busy, onChange, onSave }: { draft: Partial<Settings>; dirty: boolean; busy: string; onChange: SettingsChange; onSave: (reload: boolean) => void }) {
+  const [streamer, setStreamer] = useState("")
   const add = (key: "priority" | "exclude", game: string) => { if (!draft[key]?.includes(game)) onChange(key, [...(draft[key] || []), game]) }
   const remove = (key: "priority" | "exclude", game: string) => onChange(key, (draft[key] || []).filter((item) => item !== game))
   const move = (game: string, offset: number) => { const list = [...(draft.priority || [])]; const index = list.indexOf(game); const next = Math.max(0, Math.min(list.length - 1, index + offset)); if (index === next) return; list.splice(index, 1); list.splice(next, 0, game); onChange("priority", list) }
+  const moveStreamer = (login: string, offset: number) => { const list = [...(draft.streamers || [])]; const index = list.indexOf(login); const next = Math.max(0, Math.min(list.length - 1, index + offset)); if (index === next) return; list.splice(index, 1); list.splice(next, 0, login); onChange("streamers", list) }
+  const addStreamer = (event: FormEvent) => { event.preventDefault(); const login = streamer.trim().replace(/^@/, ""); if (login && !draft.streamers?.includes(login)) onChange("streamers", [...(draft.streamers || []), login]); setStreamer("") }
 
   return <PageFrame title="Game rules" description="Choose priority order and games the miner should ignore." actions={<SaveActions dirty={dirty} busy={busy} onSave={onSave} />}>
     <div className="grid gap-5 xl:grid-cols-2">
       <SettingsGroup title="Priority games" icon={<GameControllerIcon />}>
         <div className="flex items-center justify-between gap-4"><p className="text-sm text-muted-foreground">The miner checks these games in order.</p><GamePicker title="Add priority games" available={draft.available_games || []} selected={draft.priority || []} onAdd={(game) => add("priority", game)} /></div>
-        <GameList games={draft.priority || []} onRemove={(game) => remove("priority", game)} onMove={move} />
+        <OrderedList items={draft.priority || []} empty="No priority games added." onRemove={(game) => remove("priority", game)} onMove={move} />
       </SettingsGroup>
       <SettingsGroup title="Excluded games" icon={<TrashIcon />}>
         <div className="flex items-center justify-between gap-4"><p className="text-sm text-muted-foreground">Campaigns for these games are skipped.</p><GamePicker title="Exclude games" available={draft.available_games || []} selected={draft.exclude || []} onAdd={(game) => add("exclude", game)} /></div>
-        <GameList games={draft.exclude || []} onRemove={(game) => remove("exclude", game)} />
+        <OrderedList items={draft.exclude || []} empty="No excluded games added." onRemove={(game) => remove("exclude", game)} />
       </SettingsGroup>
+      <div className="xl:col-span-2"><SettingsGroup title="Priority streamers" icon={<UsersIcon />}>
+        <p className="text-sm text-muted-foreground">Preferred channels win ties within a drop category. When no drops or badges are farmable, the miner watches the first online channel in this list.</p>
+        <form className="flex flex-col gap-2 sm:flex-row" onSubmit={addStreamer}><Input aria-label="Twitch streamer" placeholder="example_streamer or Twitch URL" value={streamer} onChange={(event) => setStreamer(event.target.value)} /><Button type="submit" variant="outline" disabled={!streamer.trim()}><PlusIcon />Add streamer</Button></form>
+        <OrderedList items={draft.streamers || []} empty="No priority streamers added." onRemove={(login) => onChange("streamers", (draft.streamers || []).filter((item) => item !== login))} onMove={moveStreamer} prefix="@" />
+      </SettingsGroup></div>
     </div>
   </PageFrame>
 }
@@ -602,7 +610,7 @@ function SettingsPanel({ draft, dirty, busy, session, notifications, notificatio
 function SettingsGroup({ title, icon, children }: { title: string; icon: ReactNode; children: ReactNode }) { return <div className="rounded-2xl border border-border bg-card p-5"><div className="mb-5 flex items-center gap-2"><span className="text-primary">{icon}</span><h2 className="font-semibold">{title}</h2></div><div className="space-y-5">{children}</div></div> }
 function Field({ label, description, children }: { label: string; description: string; children: ReactNode }) { return <div className="space-y-2"><div><p className="text-sm font-medium">{label}</p><p className="mt-0.5 text-xs leading-relaxed text-muted-foreground">{description}</p></div>{children}</div> }
 function Toggle({ label, description, checked, disabled = false, onChange }: { label: string; description: string; checked: boolean; disabled?: boolean; onChange: (value: boolean) => void }) { return <div className={cn("flex items-center justify-between gap-5", disabled && "opacity-60")}><div><p className="text-sm font-medium">{label}</p><p className="mt-0.5 text-xs leading-relaxed text-muted-foreground">{description}</p></div><Switch checked={checked} disabled={disabled} onCheckedChange={onChange} aria-label={label} /></div> }
-function GameList({ games, onRemove, onMove }: { games: string[]; onRemove: (game: string) => void; onMove?: (game: string, offset: number) => void }) { return games.length === 0 ? <p className="text-sm text-muted-foreground">No games added.</p> : <div className="space-y-2">{games.map((game, index) => <div className="flex items-center gap-2 rounded-xl bg-muted px-3 py-2" key={game}><span className="min-w-0 flex-1 truncate text-sm">{game}</span>{onMove && <><Button size="icon-xs" variant="ghost" aria-label={`Move ${game} up`} disabled={index === 0} onClick={() => onMove(game, -1)}><CaretUpIcon /></Button><Button size="icon-xs" variant="ghost" aria-label={`Move ${game} down`} disabled={index === games.length - 1} onClick={() => onMove(game, 1)}><CaretDownIcon /></Button></>}<Button size="icon-xs" variant="ghost" aria-label={`Remove ${game}`} onClick={() => onRemove(game)}><TrashIcon /></Button></div>)}</div> }
+function OrderedList({ items, empty, prefix = "", onRemove, onMove }: { items: string[]; empty: string; prefix?: string; onRemove: (item: string) => void; onMove?: (item: string, offset: number) => void }) { return items.length === 0 ? <p className="text-sm text-muted-foreground">{empty}</p> : <div className="space-y-2">{items.map((item, index) => <div className="flex items-center gap-2 rounded-xl bg-muted px-3 py-2" key={item}><span className="min-w-0 flex-1 truncate text-sm">{prefix}{item}</span>{onMove && <><Button size="icon-xs" variant="ghost" aria-label={`Move ${item} up`} disabled={index === 0} onClick={() => onMove(item, -1)}><CaretUpIcon /></Button><Button size="icon-xs" variant="ghost" aria-label={`Move ${item} down`} disabled={index === items.length - 1} onClick={() => onMove(item, 1)}><CaretDownIcon /></Button></>}<Button size="icon-xs" variant="ghost" aria-label={`Remove ${item}`} onClick={() => onRemove(item)}><TrashIcon /></Button></div>)}</div> }
 
 function PasswordDialog({ session, onSignedOut }: { session: SessionMeta; onSignedOut: () => void }) {
   const [current, setCurrent] = useState("")

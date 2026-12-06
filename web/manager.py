@@ -122,6 +122,9 @@ class WebManager(TUIManager):
             priority = payload.get("priority", self.state.priority)
             exclude = payload.get("exclude", self.state.exclude)
             self._save_settings(",".join(priority), ",".join(exclude))
+        if "streamers" in payload:
+            self._twitch.settings.streamers = payload["streamers"]
+            self._save_settings_update("Streamer priorities saved.")
         if "priority_mode" in payload:
             self._set_priority_mode(payload["priority_mode"])
         if "farm_unlinked" in payload:
@@ -199,6 +202,7 @@ class WebManager(TUIManager):
             "websockets": [asdict(socket) for socket in self.state.websockets.values()],
             "settings": {
                 "priority": self.state.priority,
+                "streamers": self.state.streamers,
                 "exclude": self.state.exclude,
                 "available_games": self.state.available_games,
                 "priority_mode": self.state.priority_mode,

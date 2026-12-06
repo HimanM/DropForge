@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import re
 from typing import Any, TypedDict, TYPE_CHECKING
 
 from yarl import URL
@@ -17,6 +18,7 @@ class SettingsFile(TypedDict):
     dark_mode: bool
     exclude: set[str]
     priority: list[str]
+    streamers: list[str]
     autostart_tray: bool
     connection_quality: int
     tray_notifications: bool
@@ -33,6 +35,7 @@ class SettingsFile(TypedDict):
 default_settings: SettingsFile = {
     "proxy": URL(),
     "priority": [],
+    "streamers": [],
     "exclude": set(),
     "dark_mode": False,
     "autostart_tray": False,
@@ -65,6 +68,7 @@ class Settings:
     dark_mode: bool
     exclude: set[str]
     priority: list[str]
+    streamers: list[str]
     autostart_tray: bool
     connection_quality: int
     tray_notifications: bool
@@ -114,3 +118,18 @@ class Settings:
     def save(self, *, force: bool = False) -> None:
         if self._altered or force:
             json_save(SETTINGS_PATH, self._settings, sort=True)
+
+
+def normalize_streamer(value: str) -> str:
+    value = value.strip()
+    if value.lower().startswith(("twitch.tv/", "www.twitch.tv/", "m.twitch.tv/")):
+        value = f"https://{value}"
+    if "://" in value:
+        url = URL(value)
+        if url.host not in {"twitch.tv", "www.twitch.tv", "m.twitch.tv"}:
+            raise ValueError("Streamer URL must be on twitch.tv.")
+        value = url.path.strip("/").split("/", 1)[0]
+    value = value.removeprefix("@").lower()
+    if not re.fullmatch(r"[a-z0-9_]{1,25}", value):
+        raise ValueError("Enter a valid Twitch streamer name or channel URL.")
+    return value

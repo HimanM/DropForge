@@ -763,7 +763,7 @@ class Twitch:
         self.change_state(State.GAMES_UPDATE)
         return True
 
-    def get_priority(self, channel: Channel) -> int:
+    def get_priority(self, channel: Channel) -> tuple[int, int]:
         """
         Return a priority number for a given channel.
 
@@ -775,8 +775,16 @@ class Twitch:
             (game := channel.game) is None  # None when OFFLINE or no game set
             or game not in self.wanted_games  # we don't care about the played game
         ):
-            return MAX_INT
-        return self.wanted_games.index(game)
+            game_priority = MAX_INT
+        else:
+            game_priority = self.wanted_games.index(game)
+        login = channel._login.lower()
+        streamer_priority = (
+            self.settings.streamers.index(login)
+            if login in self.settings.streamers
+            else MAX_INT
+        )
+        return game_priority, streamer_priority
 
     @staticmethod
     def _viewers_key(channel: Channel) -> int:
@@ -940,7 +948,7 @@ class Twitch:
                         del channels[channel.id]
                         channel.remove()
                     del to_remove_channels, to_remove_topics
-                if self.wanted_games:
+                if self.wanted_games or self.settings.streamers:
                     self.change_state(State.CHANNELS_FETCH)
                 else:
                     if not self._try_badge_fallback():
@@ -981,6 +989,7 @@ class Twitch:
                     # for every campaign without an ACL, for it's game,
                     # add a list of live channels with drops enabled
                     new_channels.update(await self.get_live_streams(game, drops_enabled=True))
+                new_channels.update(await self.get_streamer_channels())
                 # sort them descending by viewers, by priority and by game priority
                 # NOTE: Viewers sort also ensures ONLINE channels are sorted to the top
                 # NOTE: We can drop using the set now, because there's no more channels being added
@@ -989,11 +998,23 @@ class Twitch:
                 )
                 ordered_channels.sort(key=lambda ch: ch.acl_based, reverse=True)
                 ordered_channels.sort(key=self.get_priority)
+                preferred = [
+                    channel
+                    for channel in ordered_channels
+                    if channel._login.lower() in self.settings.streamers
+                ]
+                selected = set(preferred[:MAX_CHANNELS])
+                for channel in ordered_channels:
+                    if len(selected) >= MAX_CHANNELS:
+                        break
+                    selected.add(channel)
+                ordered_channels = [
+                    channel for channel in ordered_channels if channel in selected
+                ]
                 # ensure that we won't end up with more channels than we can handle
                 # NOTE: we trim from the end because that's where the non-priority,
                 # offline (or online but low viewers) channels end up
-                to_remove_channels = ordered_channels[MAX_CHANNELS:]
-                ordered_channels = ordered_channels[:MAX_CHANNELS]
+                to_remove_channels = new_channels.difference(selected)
                 if to_remove_channels:
                     # tracked channels and gui were cleared earlier, so no need to do it here
                     # just make sure to unsubscribe from their topics
@@ -1031,7 +1052,9 @@ class Twitch:
                 watching_channel = self.watching_channel.get_with_default(None)
                 if watching_channel is not None:
                     new_watching: Channel | None = channels.get(watching_channel.id)
-                    if new_watching is not None and self.can_watch(new_watching):
+                    if new_watching is not None and (
+                        self.can_watch(new_watching) or self.can_idle_watch(new_watching)
+                    ):
                         self.watch(new_watching, update_status=False)
                     else:
                         # we've removed a channel we were watching
@@ -1091,7 +1114,24 @@ class Twitch:
                     # break the state change chain by clearing the flag
                     self._state_change.clear()
                 else:
-                    if not self._try_badge_fallback():
+                    if self._try_badge_fallback():
+                        pass
+                    elif idle_channel := next(
+                        (
+                            channel
+                            for channel in sorted(channels.values(), key=self.get_priority)
+                            if self.should_idle_switch(channel)
+                        ),
+                        None,
+                    ):
+                        self.watch(idle_channel)
+                        self._state_change.clear()
+                    elif watching_channel is not None and self.can_idle_watch(watching_channel):
+                        self.gui.status.update(
+                            _("status", "watching").format(channel=watching_channel.name)
+                        )
+                        self._state_change.clear()
+                    else:
                         # not watching anything and there isn't anything to watch either
                         self.print(_("status", "no_channel"))
                         channel_summary = self._idle_channel_summary()
@@ -1118,6 +1158,7 @@ class Twitch:
     async def _watch_loop(self) -> NoReturn:
         interval: float = WATCH_INTERVAL.total_seconds()
         next_progress = monotonic() + 20
+        next_points_claim = monotonic()
         while True:
             channel: Channel = await self.watching_channel.get()
             if not channel.online:
@@ -1137,6 +1178,12 @@ class Twitch:
             await self._watch_sleep(max(0, 10 - (monotonic() - started)))
             if stream is None or not channel._watch_current(stream):
                 continue
+            if monotonic() >= next_points_claim:
+                next_points_claim = monotonic() + 5 * 60
+                try:
+                    await channel.claim_bonus()
+                except Exception:
+                    logger.debug("Channel points bonus check failed", exc_info=True)
             if (
                 succeeded
                 and monotonic() >= next_progress
@@ -1259,6 +1306,19 @@ class Twitch:
             ):
                 return True
         return False
+
+    def can_idle_watch(self, channel: Channel) -> bool:
+        return channel.online and channel._login.lower() in self.settings.streamers
+
+    def should_idle_switch(self, channel: Channel) -> bool:
+        if not self.can_idle_watch(channel):
+            return False
+        watching = self.watching_channel.get_with_default(None)
+        if watching is not None and self.can_watch(watching):
+            return False
+        if watching is None or not self.can_idle_watch(watching):
+            return True
+        return self.get_priority(channel) < self.get_priority(watching)
 
     def _idle_campaign_summary(self) -> str | None:
         if not logger.isEnabledFor(logging.INFO):
@@ -1400,7 +1460,7 @@ class Twitch:
         if stream_before is None:
             if stream_after is not None:
                 # Channel going ONLINE
-                if self.should_switch(channel):
+                if self.should_switch(channel) or self.should_idle_switch(channel):
                     # we can watch the channel, and we should
                     self.print(_("status", "goes_online").format(channel=channel.name))
                     self.watch(channel)
@@ -1414,7 +1474,7 @@ class Twitch:
             # check if the watching channel was the one updated
             if watching_channel is not None and watching_channel == channel:
                 # NOTE: In these cases, channel was the watching channel
-                if not self.can_watch(channel):
+                if not (self.can_watch(channel) or self.can_idle_watch(channel)):
                     # we can't watch it anymore
                     if stream_after is None:
                         # Channel going OFFLINE
@@ -1708,6 +1768,7 @@ class Twitch:
                             elif (
                                 error_dict["message"] in (
                                     "service timeout",
+                                    "request cancelled",
                                     "service unavailable",
                                     "context deadline exceeded",
                                 )
@@ -1943,6 +2004,35 @@ class Twitch:
                 if stream_channel_data["node"]["broadcaster"] is not None
             ]
         return []
+
+    async def claim_points(self, channel_id: str | int, claim_id: str) -> None:
+        await self.gql_request(
+            GQL_QUERIES["ClaimCommunityPoints"].with_variables({
+                "input": {"channelID": str(channel_id), "claimID": claim_id}
+            })
+        )
+
+    async def get_streamer_channels(self) -> set[Channel]:
+        operations = [
+            GQL_QUERIES["GetStreamInfo"].with_variables({"channel": login})
+            for login in self.settings.streamers
+        ]
+        channels: set[Channel] = set()
+        for operation_chunk in chunk(operations, 20):
+            responses = await self.gql_request(operation_chunk)
+            for response in responses:
+                data = response.get("data", {}).get("user")
+                if data is not None:
+                    channels.add(
+                        Channel(
+                            self,
+                            id=data["id"],
+                            login=data["login"],
+                            display_name=data.get("displayName"),
+                        )
+                    )
+        await self.bulk_check_online(channels)
+        return channels
 
     async def bulk_check_online(self, channels: abc.Iterable[Channel]):
         """

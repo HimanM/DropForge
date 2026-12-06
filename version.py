@@ -1,7 +1,10 @@
-__version__ = "20.6.0-beta.1.Opinionated_By_HimanM"
+__version__ = "20.7.0-beta.1.Opinionated_By_HimanM"
 __prerelease__ = True
-__release_message__ = """**DropForge 20.6 beta 1 - Browser-free Linux Web UI**
+__release_message__ = """**DropForge 20.7 beta 1 - Streamer priorities and reliability fixes**
 
+- Adds an ordered streamer list to Web, Windows GUI, TUI, and CLI. Preferred streamers win ties inside an eligible drop category; when drop and free-badge work is idle, the first online streamer is watched without displacing farming.
+- Claims available channel-points bonus popups while watching, with failures isolated from the mining loop.
+- Incorporates upstream Twitch client-version updates, transient request-cancel retries, zero-delta progress timer recovery, and non-blocking Linux/Wayland Tk event polling.
 - Adds web-only Twitch device activation: sign in using a phone or desktop browser; the server needs no Chromium or continuously connected desktop helper.
 - Preserves existing browser logins. New web installations default to device login; existing users can select Device login in Settings > Security. Browser-token import remains available and may require Chromium.
 - Retries temporary authorization/network failures without deleting saved credentials. Actual Twitch revocation requires a new activation; unlimited session lifetime or automatic token renewal is not guaranteed.

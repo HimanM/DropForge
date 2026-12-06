@@ -110,6 +110,7 @@ class TUIState:
     icon_state: str = "pickaxe"
     settings_text: str = ""
     priority: list[str] = field(default_factory=list)
+    streamers: list[str] = field(default_factory=list)
     exclude: list[str] = field(default_factory=list)
     available_games: list[str] = field(default_factory=list)
     priority_mode: str = "Priority list only"
