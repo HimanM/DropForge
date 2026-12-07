@@ -11,7 +11,7 @@ from urllib.parse import urlsplit
 from aiohttp import web
 from yarl import URL
 
-from core.settings import normalize_streamer
+from core.settings import normalize_streamer, validate_prediction_settings
 from version import __version__
 from web.auth import AuthStore, PASSWORD_MIN_LENGTH, SESSION_TTL, Session
 from web.controller import MinerController
@@ -312,6 +312,8 @@ def create_app(auth_path: Path, static_path: Path, *, auto_start: bool = True) -
                 clean["exclude"] = _validate_game_list(body["exclude"], "exclude")
             if "streamers" in body:
                 clean["streamers"] = _validate_streamers(body["streamers"])
+            if "predictions" in body:
+                clean["predictions"] = validate_prediction_settings(body["predictions"])
             if "priority_mode" in body:
                 if body["priority_mode"] not in manager.PRIORITY_MODE_LABELS.values():
                     raise ValueError("Invalid priority mode.")
@@ -322,6 +324,7 @@ def create_app(auth_path: Path, static_path: Path, *, auto_start: bool = True) -
                 "auto_farm_badges",
                 "skip_unfinishable_drops",
                 "trust_allowed_channels",
+                "idle_streamer_watch",
             ):
                 if key in body:
                     if not isinstance(body[key], bool):

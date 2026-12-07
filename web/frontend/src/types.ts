@@ -53,6 +53,7 @@ export type Channel = {
   game: string
   viewers: string
   drops: boolean
+  eligible: boolean
   acl_based: boolean
   watching: boolean
 }
@@ -60,6 +61,8 @@ export type Channel = {
 export type Settings = {
   priority: string[]
   streamers: string[]
+  idle_streamer_watch: boolean
+  predictions: PredictionSettings
   exclude: string[]
   available_games: string[]
   priority_mode: string
@@ -74,6 +77,50 @@ export type Settings = {
   language: string
   languages: string[]
   connection_quality: number
+}
+
+export type PredictionSettings = {
+  auto_bet: boolean
+  dry_run: boolean
+  risk_level: number
+  min_stake: number
+  max_stake: number
+  reserve: number
+  min_users: number
+  min_pool: number
+  edge_percent: number
+  short_window_seconds: number
+  short_lead_seconds: number
+  long_delay_seconds: number
+  long_lead_seconds: number
+}
+
+export type Prediction = {
+  channel_id: number
+  channel: string
+  event_id: string
+  title: string
+  status: string
+  created_at: string
+  window_seconds: number
+  outcomes: { id: string; title: string; color: string; points: number; users: number }[]
+  balance: number | null
+  tos_accepted: boolean | null
+  picked_outcome_id: string
+  stake: number
+  result: string
+  points_won: number | null
+  winning_outcome_id: string
+  suggested_outcome_id: string
+  suggested_outcome_title: string
+  suggested_stake: number
+  suggested_edge: number
+  closes_at: string
+  scheduled_at: string
+  decision: string
+  last_error: string
+  circuit_until: string
+  updated_at: string
 }
 
 export type NotificationSettings = {
@@ -110,6 +157,7 @@ export type MinerState = {
   campaigns: Campaign[]
   websockets: { index: number; status: string; topics: number }[]
   settings: Partial<Settings>
+  predictions: Prediction[]
   notifications: Partial<NotificationSettings>
   selected_channel_id: string | null
   logs: string[]

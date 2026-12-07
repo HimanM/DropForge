@@ -10,7 +10,7 @@ from yarl import URL
 
 from core.constants import PriorityMode, State
 from core.exceptions import ExitRequest
-from core.settings import normalize_streamer
+from core.settings import normalize_streamer, validate_prediction_settings
 from core.translate import _
 from tui.state import (
     CampaignSnapshot,
@@ -216,6 +216,7 @@ class TUIChannels:
             drops=channel.drops_enabled,
             acl_based=channel.acl_based,
             watching=watching,
+            eligible=self._manager._twitch.can_watch(channel),
         )
 
     def clear(self) -> None:
@@ -248,6 +249,7 @@ class TUIChannels:
                 drops=snapshot.drops,
                 acl_based=snapshot.acl_based,
                 watching=iid == channel.iid,
+                eligible=snapshot.eligible,
             )
         if channel.iid not in self._manager.state.channels:
             self._manager.state.channels[channel.iid] = self._snapshot(channel, watching=True)
@@ -264,6 +266,7 @@ class TUIChannels:
                 drops=snapshot.drops,
                 acl_based=snapshot.acl_based,
                 watching=False,
+                eligible=snapshot.eligible,
             )
         self._manager.refresh_channels()
 
@@ -391,6 +394,8 @@ class TUIManager:
         priority_mode = getattr(settings, "priority_mode", PriorityMode.PRIORITY_ONLY)
         self.state.priority = list(getattr(settings, "priority", []))
         self.state.streamers = list(getattr(settings, "streamers", []))
+        self.state.idle_streamer_watch = bool(getattr(settings, "idle_streamer_watch", True))
+        self.state.prediction_settings = dict(getattr(settings, "predictions", {}))
         self.state.exclude = sorted(getattr(settings, "exclude", []))
         self.state.priority_mode = self.PRIORITY_MODE_LABELS.get(
             priority_mode,
@@ -408,6 +413,8 @@ class TUIManager:
             f"Mode: {self.state.priority_mode} | "
             f"Priority: {len(self.state.priority)} | "
             f"Streamers: {len(self.state.streamers)} | "
+            f"Idle watch: {self.state.idle_streamer_watch} | "
+            f"Auto bet: {self.state.prediction_settings.get('auto_bet', False)} | "
             f"Exclude: {len(self.state.exclude)} | "
             f"Farm unlinked: {self.state.farm_unlinked} | "
             f"Badges/emotes: {self.state.enable_badges_emotes} | "
@@ -446,6 +453,8 @@ class TUIManager:
             on_set_auto_farm_badges=self._set_auto_farm_badges,
             on_set_skip_unfinishable_drops=self._set_skip_unfinishable_drops,
             on_set_trust_allowed_channels=self._set_trust_allowed_channels,
+            on_set_idle_streamer_watch=self._set_idle_streamer_watch,
+            on_set_prediction_settings=self._set_prediction_settings,
             on_ready=self._mark_app_ready,
         )
         self._app_task = asyncio.create_task(self._app.run_async())
@@ -554,6 +563,12 @@ class TUIManager:
     def refresh_settings(self) -> None:
         if self._app is not None:
             self._app.refresh_settings_later()
+
+    def update_predictions(self, predictions: list[dict[str, Any]]) -> None:
+        self.state.predictions = predictions
+        refresh = getattr(self._app, "refresh_predictions_later", None)
+        if refresh is not None:
+            refresh()
 
     def _reload(self) -> None:
         self._twitch.change_state(State.INVENTORY_FETCH)
@@ -671,3 +686,21 @@ class TUIManager:
     def _set_trust_allowed_channels(self, enabled: bool) -> None:
         self._twitch.settings.trust_allowed_channels = enabled
         self._save_settings_update(f"Trust allowed channels set to {enabled}.")
+
+    def _set_idle_streamer_watch(self, enabled: bool) -> None:
+        self._twitch.settings.idle_streamer_watch = enabled
+        self._twitch.settings.save()
+        self._update_settings_text()
+        self.print(f"Idle streamer watching set to {enabled}.")
+        if not enabled:
+            self._twitch.change_state(State.CHANNEL_SWITCH)
+
+    def _set_prediction_settings(self, settings: dict[str, Any]) -> None:
+        self._twitch.settings.predictions = validate_prediction_settings(settings)
+        self._twitch.settings.save()
+        self._twitch.predictions.settings_changed()
+        self._update_settings_text()
+        self.print(
+            "Automatic predictions set to "
+            f"{settings['auto_bet']} ({'dry run' if settings['dry_run'] else 'live'})."
+        )

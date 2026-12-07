@@ -28,6 +28,7 @@ from rich.columns import Columns
 from rich import box
 
 from core.constants import PriorityMode
+from models.prediction import RISK_LABELS
 from tui.manager import TUIManager
 from tui.state import CampaignSnapshot
 
@@ -135,6 +136,18 @@ class PortableCLIManager(TUIManager):
         "/channels",
         "/channels next",
         "/channels prev",
+        "/predictions",
+        "/bet on",
+        "/bet off",
+        "/dry-run on",
+        "/dry-run off",
+        "/risk",
+        "/risk conservative",
+        "/risk balanced",
+        "/risk adventurous",
+        "/idle-watch on",
+        "/idle-watch off",
+        "/prediction-set",
         "/drops",
         "/drops next",
         "/drops prev",
@@ -266,6 +279,10 @@ class PortableCLIManager(TUIManager):
     def refresh_settings(self) -> None:
         self._invalidate()
 
+    def update_predictions(self, predictions: list[dict[str, Any]]) -> None:
+        super().update_predictions(predictions)
+        self._invalidate()
+
     # ── App setup ────────────────────────────────────────────────────
 
     def _make_app(self) -> Application[None]:
@@ -374,6 +391,8 @@ class PortableCLIManager(TUIManager):
             self._scroll_campaigns(rest)
         elif command in {"settings", "config"}:
             self._view = "settings"
+        elif command in {"predictions", "bets"}:
+            self._view = "predictions"
         elif command == "logs":
             self._view = "logs"
         elif command == "reload":
@@ -408,6 +427,17 @@ class PortableCLIManager(TUIManager):
             self._set_skip_unfinishable_drops(rest.lower() in {"1", "on", "true", "yes"})
         elif command == "trust-allowed":
             self._set_trust_allowed_channels(rest.lower() in {"1", "on", "true", "yes"})
+        elif command == "idle-watch":
+            self._set_idle_streamer_watch(rest.lower() in {"1", "on", "true", "yes"})
+        elif command == "bet":
+            self._change_prediction_setting("auto_bet", rest.lower() in {"1", "on", "true", "yes"})
+        elif command == "dry-run":
+            self._change_prediction_setting("dry_run", rest.lower() in {"1", "on", "true", "yes"})
+        elif command == "risk":
+            self._change_prediction_setting("risk_level", rest)
+        elif command == "prediction-set":
+            key, _, value = rest.partition(" ")
+            self._change_prediction_setting(key, value)
         elif command == "detach":
             self._detach_tmux()
         elif command == "help":
@@ -430,13 +460,35 @@ class PortableCLIManager(TUIManager):
             return list(self.state.streamers)
         if command == "/switch":
             return [channel.name for channel in self.state.channels.values()]
-        if command in {"/farm-unlinked", "/badges", "/auto-badges", "/skip-unfinishable", "/trust-allowed", "/filter not-linked", "/filter upcoming", "/filter expired", "/filter excluded", "/filter finished"}:
+        if command in {"/farm-unlinked", "/badges", "/auto-badges", "/skip-unfinishable", "/trust-allowed", "/idle-watch", "/bet", "/dry-run", "/filter not-linked", "/filter upcoming", "/filter expired", "/filter excluded", "/filter finished"}:
             return ["on", "off"]
         if command == "/mode":
             return ["priority-only", "ending-soonest", "low-availability"]
+        if command == "/risk":
+            return [label.lower() for label in RISK_LABELS]
         if command == "/help":
             return ["navigation", "control", "system"]
         return []
+
+    def _change_prediction_setting(self, key: str, value: Any) -> None:
+        current = dict(self.state.prediction_settings)
+        if key not in current:
+            self.print(f"Unknown prediction setting: {key}")
+            return
+        if key == "risk_level":
+            labels = {label.lower(): index for index, label in enumerate(RISK_LABELS)}
+            value = labels.get(str(value).lower(), value)
+        if key not in {"auto_bet", "dry_run"}:
+            try:
+                value = float(value) if key == "edge_percent" else int(value)
+            except (TypeError, ValueError):
+                self.print(f"Prediction setting {key} requires a number.")
+                return
+        current[key] = value
+        try:
+            self._set_prediction_settings(current)
+        except ValueError as exc:
+            self.print(str(exc))
 
     def _resolve_channel_id(self, value: str) -> str | None:
         value = value.strip()
@@ -557,6 +609,7 @@ class PortableCLIManager(TUIManager):
             ("/drops next", "Page forward in the drops list"),
             ("/drops prev", "Page backward in the drops list"),
             ("/settings", "Switch to the settings view"),
+            ("/predictions", "Show prediction pools, balances, and decisions"),
             ("/logs", "Switch to the logs view"),
         ],
         "control": [
@@ -575,6 +628,12 @@ class PortableCLIManager(TUIManager):
             ("/filter <name> <on|off>", "Toggle filters: not-linked, upcoming, expired, excluded, finished"),
             ("/farm-unlinked on|off", "Enable/disable farming unlinked drops (priority-only mode)"),
             ("/trust-allowed on|off", "Trust explicitly allowed channels when Twitch omits a campaign"),
+            ("/idle-watch on|off", "Watch preferred streamers when drop and badge work is idle"),
+            ("/bet on|off", "Enable or disable automatic channel-point predictions"),
+            ("/dry-run on|off", "Calculate predictions without spending points"),
+            ("/risk conservative|balanced|adventurous", "Set prediction stake sizing"),
+            ("/prediction-set risk_level <conservative|balanced|adventurous>", "Set prediction risk sizing"),
+            ("/prediction-set <key> <value>", "Set a stake, liquidity, edge, or timing value"),
         ],
         "system": [
             ("/open", "Open the Twitch login URL in a browser (when login is pending)"),
@@ -686,6 +745,8 @@ class PortableCLIManager(TUIManager):
             view_text = self._rich_drops(width)
         elif self._view == "settings":
             view_text = self._rich_settings(width)
+        elif self._view == "predictions":
+            view_text = self._rich_predictions(width)
         elif self._view == "logs":
             view_text = self._rich_logs(width, height - 4)
         elif self._view == "help":
@@ -774,7 +835,7 @@ class PortableCLIManager(TUIManager):
 
     def _rich_tabs(self, width: int) -> str:
         console = _console(width)
-        tabs = ["dashboard", "drops", "channels", "settings", "logs", "help"]
+        tabs = ["dashboard", "drops", "channels", "predictions", "settings", "logs", "help"]
         t = Text()
         for i, tab in enumerate(tabs):
             if i > 0:
@@ -792,6 +853,7 @@ class PortableCLIManager(TUIManager):
         console = _console(width)
         drop = self.state.current_drop
         watching = next((ch.name for ch in self.state.channels.values() if ch.watching), "-")
+        watched_points = next((prediction.get("balance") for prediction in self.state.predictions if prediction.get("channel", "").lower() == watching.lower()), None)
         websockets = sum(1 for ws in self.state.websockets.values() if "connected" in ws.status.lower())
         spinner = self._spinner_char()
         narrow = width < 60
@@ -804,6 +866,7 @@ class PortableCLIManager(TUIManager):
         status_table.add_row("Status", Text(f"{status_icon} {self.state.status}", style=_C_TEXT))
         if not narrow:
             status_table.add_row("Watching", Text(watching, style=_C_CYAN if watching != "-" else _C_DIM))
+            status_table.add_row("Channel points", Text(f"{watched_points:,}" if watched_points is not None else "-", style=_C_AMBER))
         status_table.add_row("Websockets", Text(f"{spinner} {websockets} connected", style=_C_GREEN if websockets > 0 else _C_YELLOW))
         status_table.add_row("Mode", Text(self.state.priority_mode, style=_C_AMBER))
         status_table.add_row("Farm unlinked", Text("on" if self.state.farm_unlinked else "off", style=_C_GREEN if self.state.farm_unlinked else _C_DIM))
@@ -967,6 +1030,52 @@ class PortableCLIManager(TUIManager):
         return console.file.getvalue()  # type: ignore[union-attr]
 
     # ── Settings view ────────────────────────────────────────────────
+
+    def _rich_predictions(self, width: int) -> str:
+        console = _console(width)
+        settings = self.state.prediction_settings
+        summary = Table(show_header=False, box=box.SIMPLE, expand=True)
+        summary.add_column(style=_C_DIM)
+        summary.add_column()
+        summary.add_row("Idle streamer watch", "on" if self.state.idle_streamer_watch else "off")
+        summary.add_row("Automatic betting", "on" if settings.get("auto_bet") else "off")
+        summary.add_row("Dry run", "on" if settings.get("dry_run", True) else "off")
+        summary.add_row("Risk", RISK_LABELS[int(settings.get("risk_level", 0))])
+        summary.add_row("Stake", f"{settings.get('min_stake', -1)} – {settings.get('max_stake', 0)} (reserve {settings.get('reserve', 0)})")
+        summary.add_row("Market gate", f"{settings.get('min_users', 0)} users · {settings.get('min_pool', 0)} points · {settings.get('edge_percent', 0)}% edge")
+        long_lead = int(settings.get("long_lead_seconds", 0))
+        summary.add_row(
+            "Long timing",
+            f"{settings.get('long_delay_seconds', 0)}s after open"
+            + (f" · wait for {long_lead}s remaining" if long_lead else ""),
+        )
+        console.print(Panel(summary, title=f"[bold {_C_CYAN}]Prediction controls[/]", border_style=_C_PANEL_BORDER))
+
+        table = Table(box=box.SIMPLE_HEAVY, expand=True, show_header=True)
+        table.add_column("Channel", style=f"bold {_C_CYAN}")
+        table.add_column("State")
+        table.add_column("Balance", justify="right")
+        table.add_column("Bet / plan", justify="right")
+        table.add_column("Pool", justify="right")
+        table.add_column("Users", justify="right")
+        table.add_column("Decision", overflow="fold")
+        for prediction in self.state.predictions:
+            outcomes = prediction.get("outcomes", [])
+            stake = int(prediction.get("stake") or prediction.get("suggested_stake") or 0)
+            target = prediction.get("suggested_outcome_title", "")
+            table.add_row(
+                f"@{prediction.get('channel', '')}", prediction.get("status", "IDLE"),
+                f"{prediction.get('balance'):,}" if prediction.get("balance") is not None else "-",
+                f"{stake:,} · {target}" if stake else "-",
+                f"{sum(int(item.get('points', 0)) for item in outcomes):,}",
+                f"{sum(int(item.get('users', 0)) for item in outcomes):,}",
+                prediction.get("last_error") or prediction.get("decision", ""),
+            )
+        if self.state.predictions:
+            console.print(table)
+        else:
+            console.print(Text("No priority streamers are being monitored.", style=_C_DIM))
+        return console.file.getvalue()  # type: ignore[union-attr]
 
     def _rich_settings(self, width: int) -> str:
         console = _console(width)

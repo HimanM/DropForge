@@ -22,6 +22,7 @@ from yarl import URL
 from core.translate import _
 from models.channel import Channel
 from network.websocket import WebsocketPool
+from network.predictions import PredictionEngine
 from network.integrity import acquire_integrity_token
 from models.inventory import DropsCampaign
 from core.exceptions import (
@@ -50,6 +51,8 @@ from core.constants import (
     DUMP_PATH,
     COOKIES_PATH,
     MAX_CHANNELS,
+    MAX_WEBSOCKETS,
+    WS_TOPICS_LIMIT,
     GQL_QUERIES,
     WATCH_INTERVAL,
     State,
@@ -632,6 +635,7 @@ class Twitch:
         self._watching_restart = asyncio.Event()
         # Websocket
         self.websocket = WebsocketPool(self)
+        self.predictions = PredictionEngine(self)
         # Maintenance task
         self._mnt_task: asyncio.Task[None] | None = None
 
@@ -679,6 +683,7 @@ class Twitch:
         if self._mnt_task is not None:
             self._mnt_task.cancel()
             self._mnt_task = None
+        self.predictions.stop()
         # stop websocket, close session and save cookies
         await self.websocket.stop(clear_topics=True)
         if self._session is not None:
@@ -831,6 +836,7 @@ class Twitch:
                 "User", "Notifications", auth_state.user_id, self.process_notifications
             ),
         ])
+        self.sync_prediction_user_topics()
         full_cleanup: bool = False
         channels: Final[OrderedDict[int, Channel]] = self.channels
         self.change_state(State.INVENTORY_FETCH)
@@ -943,6 +949,9 @@ class Twitch:
                         to_remove_topics.append(
                             WebsocketTopic.as_str("Channel", "StreamUpdate", channel.id)
                         )
+                        to_remove_topics.append(
+                            WebsocketTopic.as_str("Channel", "Predictions", channel.id)
+                        )
                     self.websocket.remove_topics(to_remove_topics)
                     for channel in to_remove_channels:
                         del channels[channel.id]
@@ -1003,9 +1012,16 @@ class Twitch:
                     for channel in ordered_channels
                     if channel._login.lower() in self.settings.streamers
                 ]
-                selected = set(preferred[:MAX_CHANNELS])
+                channel_limit = MAX_CHANNELS
+                if self.predictions.enabled:
+                    total_topic_capacity = MAX_WEBSOCKETS * WS_TOPICS_LIMIT
+                    channel_limit = min(
+                        channel_limit,
+                        max(1, (total_topic_capacity - 4 - len(self.settings.streamers)) // 2),
+                    )
+                selected = set(preferred[:channel_limit])
                 for channel in ordered_channels:
-                    if len(selected) >= MAX_CHANNELS:
+                    if len(selected) >= channel_limit:
                         break
                     selected.add(channel)
                 ordered_channels = [
@@ -1026,6 +1042,9 @@ class Twitch:
                         to_remove_topics.append(
                             WebsocketTopic.as_str("Channel", "StreamUpdate", channel.id)
                         )
+                        to_remove_topics.append(
+                            WebsocketTopic.as_str("Channel", "Predictions", channel.id)
+                        )
                     self.websocket.remove_topics(to_remove_topics)
                     del to_remove_channels, to_remove_topics
                 # set our new channel list
@@ -1045,7 +1064,19 @@ class Twitch:
                             "Channel", "StreamUpdate", channel_id, self.process_stream_update
                         )
                     )
+                    channel = channels[channel_id]
+                    if (
+                        self.predictions.enabled
+                        and channel._login.lower() in self.settings.streamers
+                    ):
+                        to_add_topics.append(
+                            WebsocketTopic(
+                                "Channel", "Predictions", channel_id,
+                                self.predictions.process_channel,
+                            )
+                        )
                 self.websocket.add_topics(to_add_topics)
+                self.predictions.register_channels(list(channels.values()))
                 # relink watching channel after cleanup,
                 # or stop watching it if it no longer qualifies
                 # NOTE: this replaces 'self.watching_channel's internal value with the new object
@@ -1147,6 +1178,23 @@ class Twitch:
             elif self._state is State.RESTART:
                 raise ReloadRequest()
             await self._state_change.wait()
+
+    def sync_prediction_user_topics(self) -> None:
+        user_id = getattr(self._auth_state, "user_id", None)
+        if user_id is None:
+            return
+        topics = [
+            WebsocketTopic(
+                "User", "CommunityPoints", user_id, self.predictions.process_points
+            ),
+            WebsocketTopic(
+                "User", "Predictions", user_id, self.predictions.process_user
+            ),
+        ]
+        if self.predictions.enabled:
+            self.websocket.add_topics(topics)
+        else:
+            self.websocket.remove_topics([str(topic) for topic in topics])
 
     async def _watch_sleep(self, delay: float) -> None:
         # we use wait_for here to allow an asyncio.sleep-like that can be ended prematurely
@@ -1312,7 +1360,11 @@ class Twitch:
         return False
 
     def can_idle_watch(self, channel: Channel) -> bool:
-        return channel.online and channel._login.lower() in self.settings.streamers
+        return (
+            getattr(self.settings, "idle_streamer_watch", True)
+            and channel.online
+            and channel._login.lower() in self.settings.streamers
+        )
 
     def should_idle_switch(self, channel: Channel) -> bool:
         if not self.can_idle_watch(channel):
@@ -1516,6 +1568,9 @@ class Twitch:
                     # ... and we should watch it
                     self.watch(channel)
         channel.display()
+        predictions = getattr(self, "predictions", None)
+        if predictions is not None:
+            predictions.register_channels(list(self.channels.values()))
 
     @task_wrapper
     async def process_drops(self, user_id: int, message: JsonType):

@@ -4,6 +4,7 @@ import unittest
 from collections import OrderedDict
 from time import monotonic
 from types import SimpleNamespace
+from unittest.mock import patch
 
 from yarl import URL
 
@@ -107,12 +108,19 @@ class ChannelWatchTest(unittest.IsolatedAsyncioTestCase):
         channel._stream = stream
         twitch.watching_channel = SimpleNamespace(get_with_default=lambda _default: channel)
 
-        self.assertTrue(await channel._send_watch_spade())
+        with patch("models.channel.isonow", side_effect=["2026-01-01T00:00:00.000Z", "2026-01-01T00:01:00.000Z"]):
+            self.assertTrue(await channel._send_watch_spade())
+            first_payload = twitch.request_args[1]["data"]["data"]
+            self.assertTrue(await channel._send_watch_spade())
         args, kwargs = twitch.request_args
         self.assertEqual(args[:2], ("POST", channel._spade_url))
         properties = json.loads(base64.b64decode(kwargs["data"]["data"]))[0]["properties"]
         self.assertEqual(properties["minutes_logged"], 1)
-        self.assertIn("client_time", properties)
+        self.assertEqual(properties["client_time"], "2026-01-01T00:01:00.000Z")
+        self.assertNotEqual(first_payload, kwargs["data"]["data"])
+        self.assertEqual(properties["location"], "channel")
+        self.assertEqual(properties["player"], "site")
+        self.assertEqual(properties["user_id"], 789)
 
     def test_playlist_parser_rejects_unassociated_or_credentialed_urls(self):
         base = URL("https://video.example/live/index.m3u8")

@@ -6,7 +6,6 @@ import asyncio
 import logging
 from base64 import b64encode
 from collections import OrderedDict
-from functools import cached_property
 from time import monotonic
 from typing import Any, SupportsInt, TYPE_CHECKING
 
@@ -44,8 +43,13 @@ class Stream:
         self.title: str = title
         self._stream_url: URLType | None = None
 
-    @cached_property
+    @property
     def _watch_payload(self) -> list[JsonType]:
+        user_id = self.channel._twitch._auth_state.user_id
+        try:
+            user_id = int(user_id)
+        except (TypeError, ValueError):
+            pass
         return [
             {
                 "event": "minute-watched",
@@ -59,21 +63,23 @@ class Stream:
                     "hidden": False,
                     "is_live": True,
                     "live": True,
+                    "location": "channel",
                     "logged_in": True,
                     "minutes_logged": 1,
                     "muted": False,
-                    "user_id": self.channel._twitch._auth_state.user_id,
+                    "player": "site",
+                    "user_id": user_id,
                 }
             }
         ]
 
-    @cached_property
+    @property
     def spade_payload(self) -> JsonType:
         return {
             "data": (b64encode(json_minify(self._watch_payload).encode("utf8"))).decode("utf8")
         }
 
-    @cached_property
+    @property
     def gql_payload(self) -> GQLQuery:
         return GQLQuery(
             (
@@ -386,6 +392,9 @@ class Channel:
         )
         channel = response.get("data", {}).get("community", {}).get("channel")
         points = channel.get("self", {}).get("communityPoints") if channel else None
+        predictions = getattr(self._twitch, "predictions", None)
+        if predictions is not None:
+            predictions.observe_balance(self.id, points.get("balance") if points else None)
         claim = points.get("availableClaim") if points else None
         if not claim:
             return False

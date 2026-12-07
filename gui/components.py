@@ -33,7 +33,7 @@ if sys.platform == "darwin":
     import AppKit
 
 from core.translate import _
-from core.settings import normalize_streamer
+from core.settings import normalize_streamer, validate_prediction_settings
 from core.cache import ImageCache
 from core.exceptions import MinerException, ExitRequest
 from core.utils import resource_path, set_root_icon, webopen, Game, _T
@@ -2362,6 +2362,103 @@ class HelpTab:
 ##########################################
 
 
+class PredictionsPanel:
+    def __init__(self, manager: GUIManager, master: ttk.Frame) -> None:
+        self._manager = manager
+        settings = manager._twitch.settings.predictions
+        self._idle = IntVar(master, int(manager._twitch.settings.idle_streamer_watch))
+        self._auto = IntVar(master, int(settings["auto_bet"]))
+        self._dry = IntVar(master, int(settings["dry_run"]))
+        self._risk = IntVar(master, int(settings["risk_level"]))
+        self._values = {
+            key: StringVar(master, str(settings[key]))
+            for key in (
+                "min_stake", "max_stake", "reserve", "min_users", "min_pool",
+                "edge_percent", "short_window_seconds", "short_lead_seconds",
+                "long_delay_seconds", "long_lead_seconds",
+            )
+        }
+        controls = ttk.LabelFrame(master, text="Prediction controls", padding=8)
+        controls.pack(fill="x")
+        ttk.Checkbutton(controls, text="Watch priority streamers while idle", variable=self._idle).grid(row=0, column=0, columnspan=2, sticky="w")
+        ttk.Checkbutton(controls, text="Automatic betting", variable=self._auto).grid(row=1, column=0, sticky="w")
+        ttk.Checkbutton(controls, text="Dry run (do not spend points)", variable=self._dry).grid(row=1, column=1, sticky="w")
+        risk = ttk.Frame(controls)
+        risk.grid(row=2, column=0, columnspan=3, sticky="ew", pady=(4, 2))
+        ttk.Label(risk, text="Risk tolerance").pack(side="left")
+        self._risk_scale = ttk.Scale(
+            risk, from_=0, to=2, variable=self._risk,
+            command=lambda value: self._risk.set(round(float(value))),
+        )
+        self._risk_scale.pack(side="left", fill="x", expand=True, padx=8)
+        ttk.Label(risk, text="Conservative   Balanced   Adventurous").pack(side="right")
+        labels = {
+            "min_stake": "Minimum bet (-1 auto)", "max_stake": "Maximum bet",
+            "reserve": "Balance reserve", "min_users": "Minimum users",
+            "min_pool": "Minimum pool", "edge_percent": "Minimum edge %",
+            "short_window_seconds": "Short window sec", "short_lead_seconds": "Short lead sec",
+            "long_delay_seconds": "Long delay sec", "long_lead_seconds": "Long remaining sec",
+        }
+        for index, (key, label) in enumerate(labels.items()):
+            row, column = divmod(index, 3)
+            frame = ttk.Frame(controls)
+            frame.grid(row=row + 3, column=column, sticky="ew", padx=(0, 8), pady=2)
+            ttk.Label(frame, text=label).pack(side="left")
+            ttk.Entry(frame, textvariable=self._values[key], width=10).pack(side="right", padx=(8, 0))
+        for column in range(3):
+            controls.columnconfigure(column, weight=1)
+        ttk.Button(controls, text="Save", command=self.save).grid(row=7, column=2, sticky="e", pady=(6, 0))
+        ttk.Label(controls, text="Predictions can lose channel points. Use dry run first.", style="yellow.TLabel").grid(row=7, column=0, columnspan=2, sticky="w")
+
+        self._tree = ttk.Treeview(master, columns=("channel", "status", "balance", "bet", "pool", "users", "decision"), show="headings")
+        for key, label, width in (
+            ("channel", "Channel", 110), ("status", "Status", 80), ("balance", "Balance", 90),
+            ("bet", "Bet / plan", 120), ("pool", "Pool", 90), ("users", "Users", 70),
+            ("decision", "Decision", 320),
+        ):
+            self._tree.heading(key, text=label)
+            self._tree.column(key, width=width, anchor="w")
+        self._tree.pack(fill="both", expand=True, pady=(8, 0))
+
+    def save(self) -> None:
+        try:
+            values: dict[str, Any] = {
+                "auto_bet": bool(self._auto.get()), "dry_run": bool(self._dry.get()),
+                "risk_level": self._risk.get(),
+                **{
+                    key: float(variable.get()) if key == "edge_percent" else int(variable.get())
+                    for key, variable in self._values.items()
+                },
+            }
+            values = validate_prediction_settings(values)
+        except ValueError as exc:
+            messagebox.showerror("Invalid prediction settings", str(exc), parent=self._manager._root)
+            return
+        twitch = self._manager._twitch
+        twitch.settings.predictions = values
+        twitch.settings.idle_streamer_watch = bool(self._idle.get())
+        twitch.settings.save()
+        twitch.predictions.settings_changed()
+        if not twitch.settings.idle_streamer_watch:
+            twitch.change_state(State.CHANNEL_SWITCH)
+        self._manager.print("Prediction settings saved.")
+
+    def update(self, predictions: list[dict[str, Any]]) -> None:
+        self._tree.delete(*self._tree.get_children())
+        for prediction in predictions:
+            outcomes = prediction.get("outcomes", [])
+            stake = int(prediction.get("stake") or prediction.get("suggested_stake") or 0)
+            target = prediction.get("suggested_outcome_title", "")
+            self._tree.insert("", "end", values=(
+                f"@{prediction.get('channel', '')}", prediction.get("status", "IDLE"),
+                prediction.get("balance") if prediction.get("balance") is not None else "-",
+                f"{stake:,} · {target}" if stake else "-",
+                sum(int(item.get("points", 0)) for item in outcomes),
+                sum(int(item.get("users", 0)) for item in outcomes),
+                prediction.get("last_error") or prediction.get("decision", ""),
+            ))
+
+
 class GUIManager:
     def __init__(self, twitch: Twitch):
         self._twitch: Twitch = twitch
@@ -2435,6 +2532,9 @@ class GUIManager:
         inv_frame = ttk.Frame(root_frame, padding=8)
         self.inv = InventoryOverview(self, inv_frame)
         self.tabs.add_tab(inv_frame, name=_("gui", "tabs", "inventory"))
+        predictions_frame = ttk.Frame(root_frame, padding=8)
+        self.predictions = PredictionsPanel(self, predictions_frame)
+        self.tabs.add_tab(predictions_frame, name="Predictions")
         # Settings tab
         settings_frame = ttk.Frame(root_frame, padding=8)
         self.settings = SettingsPanel(self, settings_frame)
@@ -2624,6 +2724,9 @@ class GUIManager:
     def clear_drop(self):
         self.progress.display(None)
         self.tray.update_title(None)
+
+    def update_predictions(self, predictions: list[dict[str, Any]]) -> None:
+        self.predictions.update(predictions)
 
     def print(self, message: str):
         # print to our custom output

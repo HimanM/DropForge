@@ -168,6 +168,8 @@ class TwitchDropsTUI(App[None]):
         on_set_auto_farm_badges: abc.Callable[[bool], None],
         on_set_skip_unfinishable_drops: abc.Callable[[bool], None],
         on_set_trust_allowed_channels: abc.Callable[[bool], None],
+        on_set_idle_streamer_watch: abc.Callable[[bool], None] = lambda _value: None,
+        on_set_prediction_settings: abc.Callable[[dict[str, Any]], None] = lambda _value: None,
         on_add_streamer: abc.Callable[[str], None] = lambda _value: None,
         on_remove_streamer: abc.Callable[[str], None] = lambda _value: None,
         on_move_streamer: abc.Callable[[str, int], None] = lambda _value, _offset: None,
@@ -196,6 +198,8 @@ class TwitchDropsTUI(App[None]):
         self._on_set_auto_farm_badges = on_set_auto_farm_badges
         self._on_set_skip_unfinishable_drops = on_set_skip_unfinishable_drops
         self._on_set_trust_allowed_channels = on_set_trust_allowed_channels
+        self._on_set_idle_streamer_watch = on_set_idle_streamer_watch
+        self._on_set_prediction_settings = on_set_prediction_settings
         self._on_ready = on_ready or (lambda: None)
         self._ready_for_refresh = False
         self._syncing_settings = False
@@ -236,6 +240,31 @@ class TwitchDropsTUI(App[None]):
                     yield DataTable(id="campaigns-table")
             with TabPane("Channels", id="channels-tab"):
                 yield DataTable(id="channels-table")
+            with TabPane("Predictions", id="predictions-tab"):
+                with Vertical(id="predictions"):
+                    with Horizontal(classes="filter-strip"):
+                        yield Checkbox("watch streamers while idle", id="idle-streamer-watch", compact=True)
+                        yield Checkbox("automatic betting", id="prediction-auto-bet", compact=True)
+                        yield Checkbox("dry run", id="prediction-dry-run", compact=True)
+                        yield Select(
+                            [("Conservative", 0), ("Balanced", 1), ("Adventurous", 2)],
+                            value=0, allow_blank=False, id="prediction-risk",
+                        )
+                    with Horizontal(classes="filter-strip"):
+                        yield Input(placeholder="min bet (-1 auto)", id="prediction-min-stake", type="integer")
+                        yield Input(placeholder="max bet", id="prediction-max-stake", type="integer")
+                        yield Input(placeholder="reserve", id="prediction-reserve", type="integer")
+                        yield Input(placeholder="min users", id="prediction-min-users", type="integer")
+                        yield Input(placeholder="min pool", id="prediction-min-pool", type="integer")
+                    with Horizontal(classes="filter-strip"):
+                        yield Input(placeholder="edge %", id="prediction-edge", type="number")
+                        yield Input(placeholder="short window sec", id="prediction-short-window", type="integer")
+                        yield Input(placeholder="lead sec", id="prediction-short-lead", type="integer")
+                    with Horizontal(classes="filter-strip"):
+                        yield Input(placeholder="long delay sec", id="prediction-long-delay", type="integer")
+                        yield Input(placeholder="long remaining sec (0 off)", id="prediction-long-lead", type="integer")
+                        yield Button("save prediction settings", id="save-predictions", compact=True, flat=True)
+                    yield DataTable(id="predictions-table")
             with TabPane("Settings", id="settings-tab"):
                 with Vertical(id="settings"):
                     yield Static("", id="settings-text")
@@ -337,6 +366,10 @@ class TwitchDropsTUI(App[None]):
         streamers.cursor_type = "row"
         streamers.add_columns("#", "Channel")
 
+        predictions = self.query_one("#predictions-table", DataTable)
+        predictions.zebra_stripes = True
+        predictions.add_columns("Channel", "Status", "Balance", "Bet / plan", "Pool", "Users", "Decision")
+
     def _refresh_later(self, callback: abc.Callable[[], None]) -> None:
         if self.is_running and self._ready_for_refresh:
             self.call_next(callback)
@@ -353,6 +386,7 @@ class TwitchDropsTUI(App[None]):
         self.refresh_progress()
         self.refresh_channels()
         self.refresh_campaigns()
+        self.refresh_predictions()
         self.refresh_settings(sync_inputs=True)
         self.refresh_logs()
 
@@ -373,6 +407,9 @@ class TwitchDropsTUI(App[None]):
 
     def refresh_settings_later(self) -> None:
         self._refresh_later(lambda: self.refresh_settings(sync_inputs=True))
+
+    def refresh_predictions_later(self) -> None:
+        self._refresh_later(self.refresh_predictions)
 
     def append_log_later(self, line: str) -> None:
         if self.is_running and self._ready_for_refresh:
@@ -467,6 +504,25 @@ class TwitchDropsTUI(App[None]):
         finally:
             self._syncing_settings = False
 
+    def refresh_predictions(self) -> None:
+        table = self._widget("#predictions-table", DataTable)
+        if table is None:
+            return
+        table.clear()
+        for prediction in self.state.predictions:
+            outcomes = prediction.get("outcomes", [])
+            stake = int(prediction.get("stake") or prediction.get("suggested_stake") or 0)
+            target = prediction.get("suggested_outcome_title", "")
+            table.add_row(
+                f"@{prediction.get('channel', '')}",
+                prediction.get("status", "IDLE"),
+                str(prediction.get("balance") or "-"),
+                f"{stake:,} · {target}" if stake else "-",
+                str(sum(int(outcome.get("points", 0)) for outcome in outcomes)),
+                str(sum(int(outcome.get("users", 0)) for outcome in outcomes)),
+                prediction.get("last_error") or prediction.get("decision", ""),
+            )
+
     def _campaign_visible(self, campaign: Any) -> bool:
         filters = self.state.campaign_filters
         if campaign.required_minutes <= 0:
@@ -542,6 +598,27 @@ class TwitchDropsTUI(App[None]):
             streamers.clear()
             for idx, login in enumerate(self.state.streamers, start=1):
                 streamers.add_row(str(idx), f"@{login}", key=login)
+
+        self._set_checkbox("#idle-streamer-watch", self.state.idle_streamer_watch)
+        prediction_settings = self.state.prediction_settings
+        self._set_checkbox("#prediction-auto-bet", bool(prediction_settings.get("auto_bet")))
+        self._set_checkbox("#prediction-dry-run", bool(prediction_settings.get("dry_run", True)))
+        risk = self._widget("#prediction-risk", Select)
+        if risk is not None:
+            risk.value = int(prediction_settings.get("risk_level", 0))
+        fields = {
+            "#prediction-min-stake": "min_stake", "#prediction-max-stake": "max_stake",
+            "#prediction-reserve": "reserve", "#prediction-min-users": "min_users",
+            "#prediction-min-pool": "min_pool", "#prediction-edge": "edge_percent",
+            "#prediction-short-window": "short_window_seconds",
+            "#prediction-short-lead": "short_lead_seconds",
+            "#prediction-long-delay": "long_delay_seconds",
+            "#prediction-long-lead": "long_lead_seconds",
+        }
+        for selector, key in fields.items():
+            entry = self._widget(selector, Input)
+            if entry is not None and key in prediction_settings:
+                entry.value = str(prediction_settings[key])
 
     def _set_checkbox(self, selector: str, value: bool) -> None:
         checkbox = self._widget(selector, Checkbox)
@@ -644,6 +721,11 @@ class TwitchDropsTUI(App[None]):
                 self._on_remove_streamer(login)
             elif login:
                 self._on_move_streamer(login, -1 if button_id == "streamer-up" else 1)
+        elif button_id == "save-predictions":
+            try:
+                self._on_set_prediction_settings(self._prediction_settings())
+            except ValueError as exc:
+                self.notify(str(exc), severity="error")
 
     def on_input_submitted(self, event: Input.Submitted) -> None:
         if event.input.id == "streamer-input" and event.value.strip():
@@ -682,6 +764,10 @@ class TwitchDropsTUI(App[None]):
             if event.value != self.state.skip_unfinishable_drops:
                 self._on_set_skip_unfinishable_drops(event.value)
             return
+        if checkbox_id == "idle-streamer-watch":
+            if event.value != self.state.idle_streamer_watch:
+                self._on_set_idle_streamer_watch(event.value)
+            return
         filters = self.state.campaign_filters
         if checkbox_id == "filter-not-linked":
             filters.show_not_linked = event.value
@@ -696,6 +782,32 @@ class TwitchDropsTUI(App[None]):
         else:
             return
         self.refresh_campaigns()
+
+    def _prediction_settings(self) -> dict[str, Any]:
+        def value(selector: str, *, floating: bool = False) -> int | float:
+            entry = self._widget(selector, Input)
+            if entry is None:
+                raise ValueError("Prediction settings are not ready.")
+            try:
+                return float(entry.value) if floating else int(entry.value)
+            except ValueError as exc:
+                raise ValueError(f"Invalid prediction value: {entry.value!r}.") from exc
+
+        auto = self._widget("#prediction-auto-bet", Checkbox)
+        dry = self._widget("#prediction-dry-run", Checkbox)
+        risk = self._widget("#prediction-risk", Select)
+        return {
+            "auto_bet": bool(auto and auto.value), "dry_run": bool(dry and dry.value),
+            "risk_level": int(risk.value) if risk is not None and risk.value != Select.NULL else 0,
+            "min_stake": value("#prediction-min-stake"),
+            "max_stake": value("#prediction-max-stake"), "reserve": value("#prediction-reserve"),
+            "min_users": value("#prediction-min-users"), "min_pool": value("#prediction-min-pool"),
+            "edge_percent": value("#prediction-edge", floating=True),
+            "short_window_seconds": value("#prediction-short-window"),
+            "short_lead_seconds": value("#prediction-short-lead"),
+            "long_delay_seconds": value("#prediction-long-delay"),
+            "long_lead_seconds": value("#prediction-long-lead"),
+        }
 
     def _selected_game(self) -> str | None:
         select = self._widget("#game-select", Select)

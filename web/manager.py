@@ -125,6 +125,11 @@ class WebManager(TUIManager):
         if "streamers" in payload:
             self._twitch.settings.streamers = payload["streamers"]
             self._save_settings_update("Streamer priorities saved.")
+            self._twitch.predictions.register_channels(list(self._twitch.channels.values()))
+        if "idle_streamer_watch" in payload:
+            self._set_idle_streamer_watch(payload["idle_streamer_watch"])
+        if "predictions" in payload:
+            self._set_prediction_settings(payload["predictions"])
         if "priority_mode" in payload:
             self._set_priority_mode(payload["priority_mode"])
         if "farm_unlinked" in payload:
@@ -203,6 +208,8 @@ class WebManager(TUIManager):
             "settings": {
                 "priority": self.state.priority,
                 "streamers": self.state.streamers,
+                "idle_streamer_watch": self.state.idle_streamer_watch,
+                "predictions": self.state.prediction_settings,
                 "exclude": self.state.exclude,
                 "available_games": self.state.available_games,
                 "priority_mode": self.state.priority_mode,
@@ -221,5 +228,6 @@ class WebManager(TUIManager):
                 "connection_quality": int(self._twitch.settings.connection_quality),
             },
             "selected_channel_id": self._selected_channel_id,
+            "predictions": self.state.predictions,
             "logs": self.state.logs[-200:],
         }

@@ -49,6 +49,7 @@ DropForge discovers eligible Twitch campaigns, selects a live channel, advances 
 - Can farm unlinked drops when Twitch reports the account-link state incorrectly.
 - Can farm free watch-time badges while priority work is idle. Subscription badges with `0/0` minutes are skipped.
 - Can prefer configured streamers inside a drop category, watch them while drop farming is idle, and claim channel-points bonus popups.
+- Monitors channel predictions for priority streamers and offers opt-in, dry-run-first conservative automatic predictions.
 - Preserves Twitch login, settings, web credentials, and recovery data across updates.
 - Sends formatted Discord webhook notifications for selected priority categories.
 - Includes campaign, category, reward, progress, and channel artwork in the Web UI.
@@ -296,6 +297,12 @@ The CLI supports slash-command autocomplete. Type `/help` for the complete comma
 | `/farm-unlinked on\|off` | Toggle unlinked-drop farming in priority-only mode |
 | `/badges on\|off` | Include badge and emote campaigns in normal farming |
 | `/auto-badges on\|off` | Farm free watch-time badges while priority work is idle |
+| `/idle-watch on\|off` | Toggle watching preferred streamers while all farming work is idle |
+| `/predictions` | Show live prediction markets, point balances, and decisions |
+| `/bet on\|off` | Toggle automatic prediction placement |
+| `/dry-run on\|off` | Evaluate predictions without spending channel points |
+| `/risk conservative\|balanced\|adventurous` | Choose quarter-, half-, or full-Kelly stake sizing |
+| `/prediction-set <key> <value>` | Change a prediction limit, market gate, or timing value |
 | `/channels`, `/drops`, `/settings`, `/logs` | Change CLI view |
 | `/quit` | Exit DropForge |
 
@@ -318,6 +325,8 @@ tdminer
 - **Skip drops that cannot finish** (off by default) skips a reward when its remaining watch time exceeds the time before the earlier of its own or its campaign's expiry. It still farms other finishable rewards and never blocks completed claims. GUI: Advanced settings; TUI: Settings; CLI: `/skip-unfinishable on|off`; web: Settings → Mining. The estimate assumes one watch minute per real minute and can be affected by delayed Twitch progress.
 - **Priority and excluded games** are managed in the dedicated Games page or the desktop Settings tab.
 - **Priority streamers** break ties between eligible channels in the same category. When no drop or free badge can be farmed, the first online streamer in the list is watched instead. Active drop work always wins. Channel-points bonus popups are checked and claimed while watching.
+- **Watch preferred streamers while idle** can disable idle viewing without affecting drop or free-badge farming. The dashboard reports the latest known channel-point balance and successful bonus claims for the watched streamer.
+- **Predictions** are limited to configured priority streamers and are off by default. Dry run is on by default. Short markets are evaluated against the latest pool shortly before closing. Longer markets have a minimum observation time and an optional remaining-time target: `0` bets after observation, while a positive value waits until that many seconds remain. Risk tolerance changes only the size of an already positive-edge bet: Conservative uses quarter Kelly, Balanced uses half Kelly, and Adventurous uses full Kelly. The underdog model still respects the point reserve, minimum and maximum stake, minimum participants/liquidity, and required edge. A fixed minimum is a safety threshold: DropForge skips the prediction when its calculated stake is lower instead of forcing a larger wager.
 - Use **Save and reload** after selection changes so the active inventory is rebuilt immediately.
 - Discord Drop notifications follow priority categories. With **Auto-farm free badges** enabled, earned free badges and badge-fallback status are also reported outside the priority list; subscription badges and unrelated item Drops stay filtered out. **Earned Drops and badges** controls completion notifications.
 - In the web **Campaigns** page, choose **Free badges** to browse watch-time badges across categories without changing mining priorities. Zero-minute subscription badges are excluded, and **Finished** shows earned badges even when their campaign still has other rewards.

@@ -5,6 +5,7 @@ import {
   CaretDownIcon,
   CaretUpIcon,
   CheckCircleIcon,
+  ChartLineUpIcon,
   ClockIcon,
   DiscordLogoIcon,
   FloppyDiskIcon,
@@ -19,6 +20,7 @@ import {
   ListChecksIcon,
   MagnifyingGlassIcon,
   MoonIcon,
+  CoinsIcon,
   PaperPlaneTiltIcon,
   PlayIcon,
   PlusIcon,
@@ -56,20 +58,25 @@ import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs"
 import { cn } from "@/lib/utils"
 import { filterCampaigns, type CampaignFilter, type RewardFilter } from "@/lib/campaigns"
 import { filterLogs, logCategories, type LogFilter } from "@/lib/logs"
-import type { Campaign, MinerState, NotificationSettings, SessionMeta, Settings } from "@/types"
+import type { Campaign, MinerState, NotificationSettings, Prediction, PredictionSettings, SessionMeta, Settings } from "@/types"
 
 type Props = {
   session: SessionMeta
   onSignedOut: () => void
 }
 
-type Tab = "overview" | "campaigns" | "channels" | "games" | "settings" | "logs"
+type Tab = "overview" | "campaigns" | "channels" | "games" | "predictions" | "settings" | "logs"
 
 type SettingsChange = <K extends keyof Settings>(key: K, value: Settings[K]) => void
 type NotificationDraft = Pick<NotificationSettings, "enabled" | "notify_claimed" | "notify_new_drops" | "notify_status" | "notify_operational" | "notify_auth"> & { webhook_url: string }
 type NotificationChange = <K extends keyof NotificationDraft>(key: K, value: NotificationDraft[K]) => void
 
 const PRIORITY_ONLY = "Priority list only"
+const DEFAULT_PREDICTIONS: PredictionSettings = {
+  auto_bet: false, dry_run: true, risk_level: 0, min_stake: -1, max_stake: 1000, reserve: 1000,
+  min_users: 25, min_pool: 2000, edge_percent: 5, short_window_seconds: 300,
+  short_lead_seconds: 2, long_delay_seconds: 90, long_lead_seconds: 0,
+}
 
 const EMPTY_STATE: MinerState = {
   status: "Loading",
@@ -81,6 +88,7 @@ const EMPTY_STATE: MinerState = {
   campaigns: [],
   websockets: [],
   settings: {},
+  predictions: [],
   notifications: {},
   selected_channel_id: null,
   logs: [],
@@ -98,9 +106,9 @@ async function readResponse(response: Response) {
 
 function statusTone(status: string) {
   const value = status.toLowerCase()
-  if (value.includes("active") || value.includes("online") || value.includes("watch")) return "text-emerald-600 dark:text-emerald-400"
+  if (value.includes("active") || value.includes("online") || value.includes("watch") || value.includes("win")) return "text-emerald-600 dark:text-emerald-400"
   if (value.includes("upcoming") || value.includes("pending")) return "text-amber-600 dark:text-amber-400"
-  if (value.includes("expired") || value.includes("offline") || value.includes("error")) return "text-red-600 dark:text-red-400"
+  if (value.includes("expired") || value.includes("offline") || value.includes("error") || value.includes("cancel") || value.includes("lose")) return "text-red-600 dark:text-red-400"
   return "text-muted-foreground"
 }
 
@@ -311,19 +319,27 @@ export function Dashboard({ session, onSignedOut }: Props) {
   const online = state.channels.filter((channel) => channel.status.toLowerCase().includes("online")).length
   const active = state.campaigns.filter((campaign) => campaign.active && !campaign.finished).length
   const current = state.current_drop
+  const watching = state.channels.find((channel) => channel.watching)
+  const watchingPoints = watching
+    ? state.predictions.find((prediction) => String(prediction.channel_id) === watching.iid)
+    : undefined
+  const lastPointClaim = watching
+    ? [...state.logs].reverse().find((line) => line.includes(`Claimed channel points bonus on ${watching.name}.`))
+    : undefined
 
   const nav: { value: Tab; label: string; icon: ReactNode }[] = [
     { value: "overview", label: "Overview", icon: <HouseIcon /> },
     { value: "campaigns", label: "Campaigns", icon: <GiftIcon /> },
     { value: "channels", label: "Channels", icon: <BroadcastIcon /> },
     { value: "games", label: "Games", icon: <GameControllerIcon /> },
+    { value: "predictions", label: "Predictions", icon: <ChartLineUpIcon /> },
     { value: "settings", label: "Settings", icon: <GearIcon /> },
     { value: "logs", label: "Logs", icon: <TerminalWindowIcon /> },
   ]
 
   return (
     <main className="flex h-[100dvh] min-h-[100dvh] flex-col overflow-hidden bg-background text-foreground">
-      <header className="z-40 shrink-0 border-b border-border/80 bg-background/92 backdrop-blur-xl">
+      <header className="z-40 shrink-0 border-b border-border/80 bg-background">
         <div className="mx-auto flex h-16 max-w-[1500px] items-center gap-3 px-4 sm:px-6">
           <img className="size-9 rounded-xl ring-1 ring-border" src="/favicon-v2.png" alt="DropForge icon" />
           <div className="min-w-0">
@@ -341,7 +357,7 @@ export function Dashboard({ session, onSignedOut }: Props) {
       </header>
 
       <Tabs value={tab} onValueChange={(value) => setTab(value as Tab)} className="mx-auto min-h-0 w-full max-w-[1500px] flex-1 flex-col overflow-hidden px-4 sm:px-6">
-        <div className="z-30 -mx-4 shrink-0 overflow-x-auto border-b border-border/70 bg-background/92 px-4 backdrop-blur-xl sm:-mx-6 sm:px-6">
+        <div className="z-30 -mx-4 shrink-0 overflow-x-auto border-b border-border/70 bg-background px-4 sm:-mx-6 sm:px-6">
           <TabsList className="h-12 w-max gap-2 bg-transparent p-0" variant="line">
             {nav.map((item) => <TabsTrigger key={item.value} value={item.value} className="h-11 gap-2 px-3" aria-label={item.label}>{item.icon}<span className="hidden sm:inline">{item.label}</span></TabsTrigger>)}
           </TabsList>
@@ -393,7 +409,7 @@ export function Dashboard({ session, onSignedOut }: Props) {
                   <div>
                     <p className="font-semibold">Connect Twitch</p>
                     {state.login.user_code ? (
-                      <p className="mt-1 text-sm text-muted-foreground">Open Twitch on any device and enter <strong className="select-all font-mono text-lg tracking-widest text-foreground">{state.login.user_code}</strong>. This server does not need a browser.</p>
+                      <p className="mt-1 text-sm text-muted-foreground">Open Twitch on any device and enter <strong className="select-all text-lg tracking-widest text-foreground">{state.login.user_code}</strong>. This server does not need a browser.</p>
                     ) : <p className="mt-1 text-sm text-muted-foreground">Use a device code for browser-free servers, or import a browser session.</p>}
                     <p className="mt-1 text-xs text-muted-foreground" role="status">{state.login.status}</p>
                   </div>
@@ -423,7 +439,7 @@ export function Dashboard({ session, onSignedOut }: Props) {
                 </div>
                 <div className="rounded-2xl border border-border bg-card p-5">
                   <h2 className="text-lg font-semibold tracking-tight">Watching now</h2>
-                  {state.channels.find((channel) => channel.watching) ? (() => { const channel = state.channels.find((item) => item.watching)!; return <div className="mt-6"><div className="flex size-11 items-center justify-center rounded-xl bg-emerald-500/10 text-emerald-600 dark:text-emerald-400"><BroadcastIcon className="size-5" /></div><p className="mt-4 font-semibold">{channel.name}</p><p className="mt-1 text-sm text-muted-foreground">{channel.game || "Twitch stream"}</p><p className="mt-5 text-xs text-muted-foreground">{channel.viewers || "0"} viewers</p></div> })() : <div className="mt-8 text-sm leading-relaxed text-muted-foreground">The miner will choose an eligible live channel when a campaign is ready.</div>}
+                  {watching ? <div className="mt-6"><div className="flex size-11 items-center justify-center rounded-xl bg-emerald-500/10 text-emerald-600 dark:text-emerald-400"><BroadcastIcon className="size-5" /></div><p className="mt-4 font-semibold">{watching.name}</p><p className="mt-1 text-sm text-muted-foreground">{watching.game || "Twitch stream"}</p><div className="mt-5 flex flex-wrap gap-x-4 gap-y-1 text-xs text-muted-foreground"><span>{watching.viewers || "0"} viewers</span>{watchingPoints?.balance != null && <span>{watchingPoints.balance.toLocaleString()} channel points</span>}</div>{lastPointClaim && <p className="mt-3 line-clamp-2 text-xs text-emerald-600 dark:text-emerald-400">{lastPointClaim.replace(/^\d\d:\d\d:\d\d:\s*/, "")}</p>}</div> : <div className="mt-8 text-sm leading-relaxed text-muted-foreground">The miner will choose an eligible live channel when a campaign is ready.</div>}
                 </div>
               </section>
             </motion.div>
@@ -433,6 +449,7 @@ export function Dashboard({ session, onSignedOut }: Props) {
         <TabsContent value="campaigns" className="min-h-0 overflow-hidden pt-5"><Campaigns campaigns={state.campaigns} /></TabsContent>
         <TabsContent value="channels" className="min-h-0 overflow-hidden pt-5"><Channels state={state} busy={busy} onSelect={(id) => runAction("channel", "/api/channels/select", { method: "POST", body: JSON.stringify({ channel_id: id }) })} /></TabsContent>
         <TabsContent value="games" className="min-h-0 overflow-hidden pt-5"><GameRules draft={settingsDraft} dirty={settingsDirty} busy={busy} onChange={changeSetting} onSave={saveSettings} /></TabsContent>
+        <TabsContent value="predictions" className="min-h-0 overflow-hidden pt-5"><Predictions predictions={state.predictions} draft={settingsDraft} dirty={settingsDirty} busy={busy} onChange={changeSetting} onSave={saveSettings} /></TabsContent>
         <TabsContent value="settings" className="min-h-0 overflow-hidden pt-5"><SettingsPanel draft={settingsDraft} dirty={settingsDirty} busy={busy} session={session} notifications={state.notifications} notificationDraft={notificationDraft} notificationDirty={notificationDirty} notificationMessage={notificationMessage} onSignedOut={onSignedOut} onChange={changeSetting} onNotificationChange={changeNotification} onSave={saveSettings} onSaveNotifications={saveNotifications} onTestNotifications={testNotifications} onRemoveNotifications={removeNotifications} onInvalidate={resetTwitch} onImport={importTwitch} onDeviceLogin={deviceLogin} /></TabsContent>
         <TabsContent value="logs" className="min-h-0 overflow-hidden pt-5"><Logs logs={state.logs} /></TabsContent>
       </Tabs>
@@ -490,7 +507,7 @@ function CampaignCard({ campaign }: { campaign: Campaign }) {
 }
 
 function Channels({ state, busy, onSelect }: { state: MinerState; busy: string; onSelect: (id: string) => void }) {
-  return <PageFrame title="Channels" description="Inspect candidates and switch the active stream.">{state.channels.length === 0 ? <div className="rounded-2xl border border-dashed border-border p-12 text-center text-sm text-muted-foreground">Channels appear after inventory discovery.</div> : <div className="grid gap-3 lg:grid-cols-2">{state.channels.map((channel) => <div key={channel.iid} className={cn("grid min-w-0 grid-cols-[auto_minmax(0,1fr)] items-center gap-x-4 gap-y-3 rounded-2xl border bg-card p-4 sm:grid-cols-[auto_minmax(0,1fr)_auto]", channel.watching ? "border-emerald-500/35" : "border-border")}><div className={cn("flex size-11 shrink-0 items-center justify-center rounded-xl bg-muted", channel.watching && "bg-emerald-500/10 text-emerald-600 dark:text-emerald-400")}><BroadcastIcon className="size-5" /></div><div className="min-w-0"><div className="flex min-w-0 items-center gap-2"><p className="truncate font-semibold">{channel.name}</p>{channel.watching && <Badge className="shrink-0" variant="secondary">Watching</Badge>}</div><p className="mt-1 truncate text-xs text-muted-foreground">{channel.game || "No category"} · {channel.viewers || "0"} viewers · {channel.drops ? "Drops enabled" : "No drops"}</p></div><Button className="col-span-2 w-full sm:col-span-1 sm:w-auto" size="sm" variant="outline" disabled={channel.watching || busy === "channel" || !state.miner.running} onClick={() => onSelect(channel.iid)}>Watch</Button></div>)}</div>}</PageFrame>
+  return <PageFrame title="Channels" description="Inspect candidates and switch the active stream.">{state.channels.length === 0 ? <div className="rounded-2xl border border-dashed border-border p-12 text-center text-sm text-muted-foreground">Channels appear after inventory discovery.</div> : <div className="grid gap-3 lg:grid-cols-2">{state.channels.map((channel) => <div key={channel.iid} className={cn("grid min-w-0 grid-cols-[auto_minmax(0,1fr)] items-center gap-x-4 gap-y-3 rounded-2xl border bg-card p-4 sm:grid-cols-[auto_minmax(0,1fr)_auto]", channel.watching ? "border-emerald-500/35" : "border-border")}><div className={cn("flex size-11 shrink-0 items-center justify-center rounded-xl bg-muted", channel.watching && "bg-emerald-500/10 text-emerald-600 dark:text-emerald-400")}><BroadcastIcon className="size-5" /></div><div className="min-w-0"><div className="flex min-w-0 items-center gap-2"><p className="truncate font-semibold">{channel.name}</p>{channel.watching && <Badge className="shrink-0" variant="secondary">Watching</Badge>}</div><p className="mt-1 truncate text-xs text-muted-foreground">{channel.game || "No category"} · {channel.viewers || "0"} viewers · {channel.eligible ? "Earnable drop" : channel.drops ? "Drops tag only" : "No drop"}</p></div><Button className="col-span-2 w-full sm:col-span-1 sm:w-auto" size="sm" variant="outline" disabled={channel.watching || busy === "channel" || !state.miner.running} onClick={() => onSelect(channel.iid)}>Watch</Button></div>)}</div>}</PageFrame>
 }
 
 function GameRules({ draft, dirty, busy, onChange, onSave }: { draft: Partial<Settings>; dirty: boolean; busy: string; onChange: SettingsChange; onSave: (reload: boolean) => void }) {
@@ -535,6 +552,93 @@ function GamePicker({ title, available, selected, onAdd }: { title: string; avai
       <div className="border-t border-border px-5 py-3 text-xs text-muted-foreground">{selected.length} selected</div>
     </DialogContent>
   </Dialog>
+}
+
+function Predictions({ predictions, draft, dirty, busy, onChange, onSave }: { predictions: Prediction[]; draft: Partial<Settings>; dirty: boolean; busy: string; onChange: SettingsChange; onSave: (reload: boolean) => void }) {
+  const settings = draft.predictions || DEFAULT_PREDICTIONS
+  const change = <K extends keyof PredictionSettings>(key: K, value: PredictionSettings[K]) => onChange("predictions", { ...settings, [key]: value })
+  return <PageFrame title="Predictions" description="Monitor priority streamers and optionally place conservative underdog predictions." actions={<SaveActions dirty={dirty} busy={busy} onSave={onSave} />}>
+    <div className="space-y-5">
+      <div className="space-y-4">
+        {predictions.length === 0 ? <div className="rounded-2xl border border-dashed border-border p-12 text-center"><ChartLineUpIcon className="mx-auto size-8 text-muted-foreground" /><p className="mt-4 font-medium">No priority streamers are being monitored</p><p className="mt-1 text-sm text-muted-foreground">Add channels under Game rules. Prediction monitoring does not require idle watching.</p></div> : predictions.map((prediction) => <PredictionCard key={prediction.channel_id} prediction={prediction} />)}
+      </div>
+      <div className="grid items-stretch gap-5 lg:grid-cols-2 xl:grid-cols-3">
+        <SettingsGroup title="Automation" icon={<ChartLineUpIcon />}>
+          <Toggle label="Watch priority streamers while idle" description="Only controls idle viewing. Drop and badge farming always keep their normal priority." checked={Boolean(draft.idle_streamer_watch)} onChange={(value) => onChange("idle_streamer_watch", value)} />
+          <Separator />
+          <Toggle label="Automatic betting" description="Allow DropForge to submit a prediction when the conservative edge and liquidity checks pass." checked={settings.auto_bet} onChange={(value) => change("auto_bet", value)} />
+          <Toggle label="Dry run" description="Calculate and log a suggested stake without spending channel points." checked={settings.dry_run} onChange={(value) => change("dry_run", value)} />
+          <p className="mt-auto rounded-xl border border-amber-500/25 bg-amber-500/8 p-3 text-xs leading-relaxed text-muted-foreground">Predictions use Twitch channel points and can lose. Leave dry run on until the observed suggestions match your risk tolerance.</p>
+        </SettingsGroup>
+        <SettingsGroup title="Stake limits" icon={<CoinsIcon />}>
+          <PredictionRisk value={settings.risk_level} onChange={(value) => change("risk_level", value)} />
+          <PredictionNumber label="Minimum bet" description="Use -1 for automatic sizing. A fixed minimum is never forced when the conservative stake is lower." value={settings.min_stake} min={-1} max={250000} onChange={(value) => change("min_stake", value)} />
+          <PredictionNumber label="Maximum bet" description="Hard cap per prediction." value={settings.max_stake} min={10} max={250000} onChange={(value) => change("max_stake", value)} />
+          <PredictionNumber label="Balance reserve" description="Points the engine must leave untouched." value={settings.reserve} min={0} max={10000000} onChange={(value) => change("reserve", value)} />
+        </SettingsGroup>
+        <SettingsGroup title="Decision rules" icon={<ListChecksIcon />}>
+          <PredictionNumber label="Minimum participants" description="Wait for enough viewers before trusting the crowd split." value={settings.min_users} min={2} max={1000000} onChange={(value) => change("min_users", value)} />
+          <PredictionNumber label="Minimum point pool" description="Ignore thin markets." value={settings.min_pool} min={0} max={1000000000} onChange={(value) => change("min_pool", value)} />
+          <PredictionNumber label="Minimum conservative edge (%)" description="Required lower-bound edge over the current point pool." value={settings.edge_percent} min={0} max={100} step={0.5} onChange={(value) => change("edge_percent", value)} />
+          <PredictionNumber label="Short prediction threshold (seconds)" description="Predictions at or below this length are evaluated near closing." value={settings.short_window_seconds} min={60} max={1800} onChange={(value) => change("short_window_seconds", value)} />
+          <PredictionNumber label="Short prediction lead (seconds)" description="Evaluate this many seconds before the timer closes." value={settings.short_lead_seconds} min={1} max={30} onChange={(value) => change("short_lead_seconds", value)} />
+          <PredictionNumber label="Long prediction observation time (seconds)" description="Minimum time to collect pool data after a long prediction opens." value={settings.long_delay_seconds} min={10} max={1800} onChange={(value) => change("long_delay_seconds", value)} />
+          <PredictionNumber label="Long prediction remaining time (seconds)" description="Set 0 to bet after the observation time. Otherwise, wait until this many seconds remain before betting." value={settings.long_lead_seconds} min={0} max={1800} onChange={(value) => change("long_lead_seconds", value)} />
+        </SettingsGroup>
+      </div>
+    </div>
+  </PageFrame>
+}
+
+const RISK_LEVELS = [
+  { label: "Conservative", detail: "Quarter Kelly · current behavior" },
+  { label: "Balanced", detail: "Half Kelly · moderate sizing" },
+  { label: "Adventurous", detail: "Full Kelly · positive-edge bets only" },
+]
+
+function PredictionRisk({ value, onChange }: { value: number; onChange: (value: number) => void }) {
+  const selected = RISK_LEVELS[value] || RISK_LEVELS[0]
+  return <Field label="Risk tolerance" description={`${selected.label}: ${selected.detail}`}>
+    <input className="h-6 w-full cursor-pointer accent-primary" type="range" min={0} max={2} step={1} value={value} aria-label="Prediction risk tolerance" onChange={(event) => onChange(Number(event.target.value))} />
+    <div className="flex justify-between text-[11px] text-muted-foreground">{RISK_LEVELS.map((level, index) => <span key={level.label} className={cn(index === value && "font-semibold text-foreground")}>{level.label}</span>)}</div>
+  </Field>
+}
+
+function PredictionNumber({ label, description, value, min, max, step = 1, onChange }: { label: string; description: string; value: number; min: number; max: number; step?: number; onChange: (value: number) => void }) {
+  return <Field label={label} description={description}><Input type="number" inputMode="numeric" value={value} min={min} max={max} step={step} onChange={(event) => onChange(Number(event.target.value))} /></Field>
+}
+
+function PredictionCard({ prediction }: { prediction: Prediction }) {
+  const totalPoints = prediction.outcomes.reduce((sum, outcome) => sum + outcome.points, 0)
+  const totalUsers = prediction.outcomes.reduce((sum, outcome) => sum + outcome.users, 0)
+  const scheduled = prediction.scheduled_at ? Math.max(0, Math.ceil((new Date(prediction.scheduled_at).getTime() - Date.now()) / 1000)) : null
+  const closes = prediction.closes_at ? Math.max(0, Math.ceil((new Date(prediction.closes_at).getTime() - Date.now()) / 1000)) : null
+  const plannedStake = prediction.stake || prediction.suggested_stake
+  const plannedOutcome = prediction.picked_outcome_id || prediction.suggested_outcome_id
+  const plannedTitle = prediction.picked_outcome_id
+    ? prediction.outcomes.find((outcome) => outcome.id === prediction.picked_outcome_id)?.title
+    : prediction.suggested_outcome_title
+  return <article className="rounded-2xl border border-border bg-card p-5">
+    <div className="flex flex-wrap items-start justify-between gap-3"><div><p className="text-xs text-muted-foreground">@{prediction.channel}</p><h2 className="mt-1 text-lg font-semibold tracking-tight">{prediction.title || "Waiting for a prediction"}</h2></div><div className="flex items-center gap-2"><Badge variant="secondary" className={statusTone(prediction.status)}>{prediction.status}</Badge><Badge variant="secondary">{prediction.balance == null ? "—" : prediction.balance.toLocaleString()} pts</Badge></div></div>
+    {prediction.tos_accepted === false && <div className="mt-4 flex flex-wrap items-center justify-between gap-3 rounded-xl border border-amber-500/30 bg-amber-500/8 px-4 py-3 text-sm text-amber-800 dark:text-amber-300"><span>Automatic betting is blocked until this account accepts Twitch's Prediction Terms.</span><a className="font-medium underline underline-offset-4" href={`https://www.twitch.tv/${prediction.channel}`} target="_blank" rel="noreferrer">Open Twitch</a></div>}
+    <div className="mt-5 grid overflow-hidden rounded-xl bg-muted/60 sm:grid-cols-2 lg:grid-cols-4 lg:divide-x lg:divide-border">
+      <PredictionFact label="Balance" value={prediction.balance == null ? "—" : `${prediction.balance.toLocaleString()} pts`} />
+      <PredictionFact label={prediction.stake ? "Submitted bet" : "Planned bet"} value={plannedStake ? `${plannedStake.toLocaleString()} pts` : "No bet yet"} detail={plannedTitle || undefined} />
+      <PredictionFact label="Timing" value={prediction.status === "ACTIVE" && scheduled !== null ? `Bet in ${duration(scheduled)}` : prediction.status.toLowerCase()} detail={prediction.status === "ACTIVE" && closes !== null ? `Closes in ${duration(closes)}` : undefined} />
+      <PredictionFact label="Result" value={prediction.result || "Pending"} detail={prediction.points_won != null ? `${prediction.points_won.toLocaleString()} points returned` : undefined} />
+    </div>
+    {prediction.outcomes.length > 0 && <div className="mt-5 grid gap-3 sm:grid-cols-2">{prediction.outcomes.map((outcome) => { const share = totalPoints ? outcome.points / totalPoints : 0; const users = totalUsers ? outcome.users / totalUsers : 0; const selected = plannedOutcome === outcome.id; const submitted = prediction.picked_outcome_id === outcome.id; return <div key={outcome.id} className={cn("rounded-xl border border-border bg-muted/50 p-4", selected && "border-primary/50 bg-primary/5")}><div className="flex items-center justify-between gap-3"><p className="truncate text-sm font-semibold">{outcome.title}</p>{selected && <Badge>{submitted ? "Bet" : "Plan"} · {plannedStake.toLocaleString()}</Badge>}</div><div className="mt-3 h-1.5 overflow-hidden rounded-full bg-background"><div className="h-full rounded-full bg-primary" style={{ width: `${share * 100}%` }} /></div><div className="mt-2 flex justify-between text-xs tabular-nums text-muted-foreground"><span>{outcome.points.toLocaleString()} pts · {(share * 100).toFixed(1)}%</span><span>{outcome.users.toLocaleString()} users · {(users * 100).toFixed(1)}%</span></div></div> })}</div>}
+    <div className="mt-5 flex flex-wrap items-center justify-between gap-3 border-t border-border pt-4 text-sm"><p className={prediction.last_error ? "text-destructive" : "text-muted-foreground"}>{prediction.last_error || prediction.decision}</p>{prediction.status === "ACTIVE" && scheduled !== null && <span className="shrink-0 text-xs tabular-nums text-muted-foreground">Decision in {duration(scheduled)}</span>}</div>
+  </article>
+}
+
+function PredictionFact({ label, value, detail }: { label: string; value: string; detail?: string }) {
+  return <div className="min-w-0 px-4 py-3"><p className="text-xs text-muted-foreground">{label}</p><p className="mt-1 truncate text-base font-semibold tabular-nums">{value}</p>{detail && <p className="mt-0.5 truncate text-xs text-muted-foreground">{detail}</p>}</div>
+}
+
+function duration(seconds: number) {
+  if (seconds < 60) return `${seconds}s`
+  return `${Math.floor(seconds / 60)}m ${seconds % 60}s`
 }
 
 function SaveActions({ dirty, busy, onSave }: { dirty: boolean; busy: string; onSave: (reload: boolean) => void }) {
@@ -607,7 +711,7 @@ function SettingsPanel({ draft, dirty, busy, session, notifications, notificatio
   </Tabs>
 }
 
-function SettingsGroup({ title, icon, children }: { title: string; icon: ReactNode; children: ReactNode }) { return <div className="rounded-2xl border border-border bg-card p-5"><div className="mb-5 flex items-center gap-2"><span className="text-primary">{icon}</span><h2 className="font-semibold">{title}</h2></div><div className="space-y-5">{children}</div></div> }
+function SettingsGroup({ title, icon, children }: { title: string; icon: ReactNode; children: ReactNode }) { return <div className="flex h-full flex-col rounded-2xl border border-border bg-card p-5"><div className="mb-5 flex items-center gap-2"><span className="text-primary">{icon}</span><h2 className="font-semibold">{title}</h2></div><div className="flex flex-1 flex-col gap-5">{children}</div></div> }
 function Field({ label, description, children }: { label: string; description: string; children: ReactNode }) { return <div className="space-y-2"><div><p className="text-sm font-medium">{label}</p><p className="mt-0.5 text-xs leading-relaxed text-muted-foreground">{description}</p></div>{children}</div> }
 function Toggle({ label, description, checked, disabled = false, onChange }: { label: string; description: string; checked: boolean; disabled?: boolean; onChange: (value: boolean) => void }) { return <div className={cn("flex items-center justify-between gap-5", disabled && "opacity-60")}><div><p className="text-sm font-medium">{label}</p><p className="mt-0.5 text-xs leading-relaxed text-muted-foreground">{description}</p></div><Switch checked={checked} disabled={disabled} onCheckedChange={onChange} aria-label={label} /></div> }
 function OrderedList({ items, empty, prefix = "", onRemove, onMove }: { items: string[]; empty: string; prefix?: string; onRemove: (item: string) => void; onMove?: (item: string, offset: number) => void }) { return items.length === 0 ? <p className="text-sm text-muted-foreground">{empty}</p> : <div className="space-y-2">{items.map((item, index) => <div className="flex items-center gap-2 rounded-xl bg-muted px-3 py-2" key={item}><span className="min-w-0 flex-1 truncate text-sm">{prefix}{item}</span>{onMove && <><Button size="icon-xs" variant="ghost" aria-label={`Move ${item} up`} disabled={index === 0} onClick={() => onMove(item, -1)}><CaretUpIcon /></Button><Button size="icon-xs" variant="ghost" aria-label={`Move ${item} down`} disabled={index === items.length - 1} onClick={() => onMove(item, 1)}><CaretDownIcon /></Button></>}<Button size="icon-xs" variant="ghost" aria-label={`Remove ${item}`} onClick={() => onRemove(item)}><TrashIcon /></Button></div>)}</div> }

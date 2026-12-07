@@ -324,6 +324,18 @@ GQL_QUERIES: dict[str, GQLPersistedQuery] = {
             },
         },
     ),
+    "MakePrediction": GQLPersistedQuery(
+        "MakePrediction",
+        "b44682ecc88358817009f20e69d75081b1e58825bb40aa53d5dbadcc17c881d8",
+        variables={
+            "input": {
+                "eventID": ...,
+                "outcomeID": ...,
+                "points": ...,
+                "transactionID": ...,
+            },
+        },
+    ),
     # can be used to claim a drop
     "ClaimDrop": GQLPersistedQuery(
         "DropsPage_ClaimDropRewards",
@@ -501,11 +513,13 @@ WEBSOCKET_TOPICS: dict[str, dict[str, str]] = {
         "Drops": "user-drop-events",
         "Notifications": "onsite-notifications",
         "CommunityPoints": "community-points-user-v1",
+        "Predictions": "predictions-user-v1",
     },
     "Channel": {  # Using channel_id
         "Drops": "channel-drop-events",  # unused
         "StreamState": "video-playback-by-id",
         "StreamUpdate": "broadcast-settings-update",
         "CommunityPoints": "community-points-channel-v1",  # unused
+        "Predictions": "predictions-channel-v1",
     },
 }

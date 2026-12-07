@@ -6,6 +6,7 @@ from core.constants import State
 from core.settings import normalize_streamer
 from network.twitch import Twitch
 from models.channel import Channel
+from tui.manager import TUIChannels
 
 
 class StreamerPriorityTests(unittest.IsolatedAsyncioTestCase):
@@ -95,6 +96,18 @@ class StreamerPriorityTests(unittest.IsolatedAsyncioTestCase):
         channel = Channel(twitch, id=123, login="example_streamer")
         self.assertTrue(await channel.claim_bonus())
         twitch.claim_points.assert_awaited_once_with("123", "claim-1")
+
+    def test_channel_snapshot_distinguishes_drops_tag_from_earnable_drop(self) -> None:
+        manager = SimpleNamespace(_twitch=SimpleNamespace(can_watch=Mock(return_value=False)))
+        channel = SimpleNamespace(
+            iid="1", name="idle", online=True, pending_online=False, game="Other",
+            viewers=10, drops_enabled=True, acl_based=False,
+        )
+
+        snapshot = TUIChannels(manager)._snapshot(channel)
+
+        self.assertTrue(snapshot.drops)
+        self.assertFalse(snapshot.eligible)
 
 
 if __name__ == "__main__":

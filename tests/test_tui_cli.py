@@ -5,6 +5,7 @@ from prompt_toolkit.completion import CompleteEvent
 from prompt_toolkit.document import Document
 
 from core.constants import PriorityMode
+from core.settings import default_settings
 from tui.cli import CommandCompleter, PortableCLIManager
 from tui.state import CampaignSnapshot, ChannelSnapshot
 
@@ -19,6 +20,7 @@ class SettingsStub:
         self.skip_unfinishable_drops = False
         self.trust_allowed_channels = False
         self.priority_mode = PriorityMode.PRIORITY_ONLY
+        self.predictions = dict(default_settings["predictions"])
         self.saved = False
 
     def save(self):
@@ -35,10 +37,19 @@ class PortableCLITests(unittest.TestCase):
     def make_manager(self):
         twitch = SimpleNamespace(
             settings=SettingsStub(),
+            predictions=SimpleNamespace(settings_changed=lambda: None),
             close=lambda: None,
             change_state=lambda state: None,
         )
         return PortableCLIManager(twitch)
+
+    def test_risk_command_uses_named_level(self):
+        manager = self.make_manager()
+
+        manager._handle_command("/risk balanced")
+
+        self.assertEqual(manager._twitch.settings.predictions["risk_level"], 1)
+        self.assertEqual(manager.state.prediction_settings["risk_level"], 1)
 
     def test_screen_includes_himanm_credit(self):
         manager = self.make_manager()

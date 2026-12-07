@@ -19,6 +19,7 @@ class SettingsFile(TypedDict):
     exclude: set[str]
     priority: list[str]
     streamers: list[str]
+    idle_streamer_watch: bool
     autostart_tray: bool
     connection_quality: int
     tray_notifications: bool
@@ -30,12 +31,64 @@ class SettingsFile(TypedDict):
     trust_allowed_channels: bool
     farm_unlinked: bool
     priority_mode: PriorityMode
+    predictions: PredictionSettings
+
+
+class PredictionSettings(TypedDict):
+    auto_bet: bool
+    dry_run: bool
+    risk_level: int
+    min_stake: int
+    max_stake: int
+    reserve: int
+    min_users: int
+    min_pool: int
+    edge_percent: float
+    short_window_seconds: int
+    short_lead_seconds: int
+    long_delay_seconds: int
+    long_lead_seconds: int
+
+
+def validate_prediction_settings(value: Any) -> PredictionSettings:
+    if not isinstance(value, dict):
+        raise ValueError("predictions must be an object.")
+    expected = set(PredictionSettings.__required_keys__)
+    if set(value) != expected:
+        raise ValueError("predictions contains unsupported or missing settings.")
+    for key in ("auto_bet", "dry_run"):
+        if not isinstance(value[key], bool):
+            raise ValueError(f"predictions.{key} must be true or false.")
+    for key in expected - {"auto_bet", "dry_run", "edge_percent"}:
+        if not isinstance(value[key], int) or isinstance(value[key], bool):
+            raise ValueError(f"predictions.{key} must be an integer.")
+    if value["min_stake"] != -1 and not 10 <= value["min_stake"] <= 250_000:
+        raise ValueError("Minimum stake must be -1 (automatic) or 10–250,000.")
+    if not 10 <= value["max_stake"] <= 250_000:
+        raise ValueError("Maximum stake must be 10–250,000.")
+    if value["min_stake"] != -1 and value["min_stake"] > value["max_stake"]:
+        raise ValueError("Minimum stake cannot exceed maximum stake.")
+    bounds = {
+        "risk_level": (0, 2),
+        "reserve": (0, 10_000_000), "min_users": (2, 1_000_000),
+        "min_pool": (0, 1_000_000_000), "short_window_seconds": (60, 1_800),
+        "short_lead_seconds": (1, 30), "long_delay_seconds": (10, 1_800),
+        "long_lead_seconds": (0, 1_800),
+    }
+    for key, (minimum, maximum) in bounds.items():
+        if not minimum <= value[key] <= maximum:
+            raise ValueError(f"predictions.{key} must be between {minimum:,} and {maximum:,}.")
+    edge = value["edge_percent"]
+    if not isinstance(edge, (int, float)) or isinstance(edge, bool) or not 0 <= edge <= 100:
+        raise ValueError("Minimum edge must be 0–100 percent.")
+    return dict(value)  # type: ignore[return-value]
 
 
 default_settings: SettingsFile = {
     "proxy": URL(),
     "priority": [],
     "streamers": [],
+    "idle_streamer_watch": True,
     "exclude": set(),
     "dark_mode": False,
     "autostart_tray": False,
@@ -50,6 +103,21 @@ default_settings: SettingsFile = {
     "trust_allowed_channels": False,
     "farm_unlinked": False,
     "priority_mode": PriorityMode.PRIORITY_ONLY,
+    "predictions": {
+        "auto_bet": False,
+        "dry_run": True,
+        "risk_level": 0,
+        "min_stake": -1,
+        "max_stake": 1000,
+        "reserve": 1000,
+        "min_users": 25,
+        "min_pool": 2000,
+        "edge_percent": 5.0,
+        "short_window_seconds": 300,
+        "short_lead_seconds": 2,
+        "long_delay_seconds": 90,
+        "long_lead_seconds": 0,
+    },
 }
 
 
@@ -69,6 +137,7 @@ class Settings:
     exclude: set[str]
     priority: list[str]
     streamers: list[str]
+    idle_streamer_watch: bool
     autostart_tray: bool
     connection_quality: int
     tray_notifications: bool
@@ -80,6 +149,7 @@ class Settings:
     trust_allowed_channels: bool
     farm_unlinked: bool
     priority_mode: PriorityMode
+    predictions: PredictionSettings
 
     PASSTHROUGH = ("_settings", "_args", "_altered")
 
