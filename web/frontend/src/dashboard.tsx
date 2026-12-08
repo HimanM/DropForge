@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useState, type FormEvent, type ReactNode } from "react"
+import { useCallback, useEffect, useMemo, useRef, useState, type FormEvent, type ReactNode } from "react"
 import {
   ArrowsClockwiseIcon,
   BroadcastIcon,
@@ -244,6 +244,22 @@ export function Dashboard({ session, onSignedOut }: Props) {
     }
   }
 
+  async function importTwitchRedirect(redirectUrl: string) {
+    setBusy("android-login")
+    setError("")
+    try {
+      await api("/api/twitch/android-login", { method: "POST", body: JSON.stringify({ redirect_url: redirectUrl }) })
+      await load(true)
+      setTab("overview")
+      return true
+    } catch (reason) {
+      setError(reason instanceof Error ? reason.message : "Twitch mobile login could not be imported.")
+      return false
+    } finally {
+      setBusy("")
+    }
+  }
+
   function changeSetting<K extends keyof Settings>(key: K, value: Settings[K]) {
     setSettingsDraft((current) => ({ ...current, [key]: value }))
     setSettingsDirty(true)
@@ -326,6 +342,28 @@ export function Dashboard({ session, onSignedOut }: Props) {
   const lastPointClaim = watching
     ? [...state.logs].reverse().find((line) => line.includes(`Claimed channel points bonus on ${watching.name}.`))
     : undefined
+  const watchedIsPriority = Boolean(watching && state.settings.streamers?.some((name) => name.toLowerCase() === watching.name.toLowerCase()))
+  const betting = state.settings.predictions?.auto_bet
+    ? state.settings.predictions.dry_run ? "Dry run" : "Armed"
+    : "Off"
+  const campaignSource = state.campaign_source === "twitch" ? "Twitch internal"
+    : state.campaign_source === "third_party" ? "Catalogue fallback"
+      : state.campaign_source === "unavailable" ? "Unavailable" : "Discovering"
+  const latestPointEvent = [...state.logs].reverse().find((line) => /(?:Claimed channel points bonus|Earned [\d,]+ channel points)/i.test(line))
+  const pointEventRef = useRef<string | null>(null)
+  const [pointNotice, setPointNotice] = useState("")
+
+  useEffect(() => {
+    if (pointEventRef.current === null) {
+      pointEventRef.current = latestPointEvent || ""
+      return
+    }
+    if (!latestPointEvent || latestPointEvent === pointEventRef.current) return
+    pointEventRef.current = latestPointEvent
+    setPointNotice(latestPointEvent.replace(/^\d\d:\d\d:\d\d:\s*/, ""))
+    const timer = window.setTimeout(() => setPointNotice(""), 3000)
+    return () => window.clearTimeout(timer)
+  }, [latestPointEvent])
 
   const nav: { value: Tab; label: string; icon: ReactNode }[] = [
     { value: "overview", label: "Overview", icon: <HouseIcon /> },
@@ -347,6 +385,7 @@ export function Dashboard({ session, onSignedOut }: Props) {
             <p className="truncate text-[11px] text-muted-foreground">Self-hosted drops miner</p>
           </div>
           <div className="ml-auto flex items-center gap-2">
+            <Badge className="hidden md:inline-flex" variant="secondary" title="Campaign discovery source">Campaigns · {campaignSource}</Badge>
             <Badge className={cn("hidden sm:inline-flex", state.miner.running ? "bg-emerald-500/10 text-emerald-700 dark:text-emerald-300" : "bg-muted text-muted-foreground")} variant="secondary">
               {state.miner.running ? "Miner running" : "Miner stopped"}
             </Badge>
@@ -415,6 +454,7 @@ export function Dashboard({ session, onSignedOut }: Props) {
                   </div>
                   <div className="mt-4 flex shrink-0 flex-wrap gap-2 sm:mt-0">
                     {state.login.user_code && <a className="inline-flex h-9 items-center gap-2 rounded-lg border border-input bg-background px-3 text-sm font-medium" href={state.login.activation_url} rel="noreferrer" target="_blank">Activate on Twitch<LinkSimpleIcon /></a>}
+                    <AndroidLoginDialog busy={busy === "android-login"} loginUrl={state.android_login_url || ""} onImport={importTwitchRedirect} />
                     {state.login_method !== "device" && <DeviceLoginDialog busy={!!busy} onConfirm={deviceLogin} />}
                     <ImportTokenDialog busy={busy === "import-token"} onImport={importTwitch} />
                   </div>
@@ -426,6 +466,13 @@ export function Dashboard({ session, onSignedOut }: Props) {
                 <Metric label="Online channels" value={online} icon={<UsersIcon />} />
                 <Metric label="Websocket topics" value={state.websockets.reduce((sum, socket) => sum + socket.topics, 0)} icon={<WifiHighIcon />} />
                 <Metric label="Miner state" value={state.miner.running ? "Online" : "Stopped"} icon={<PowerIcon />} />
+              </section>
+
+              <section className="grid overflow-hidden rounded-2xl border border-border bg-card sm:grid-cols-2 lg:grid-cols-4">
+                <StatusCell label="Watching" value={watching ? `@${watching.name}` : "Idle"} detail={watching ? (watchedIsPriority ? "Priority streamer" : "Drop channel") : "Waiting for work"} />
+                <StatusCell label="Predictions" value={betting} detail={watchingPoints?.status || "No active prediction"} />
+                <StatusCell label="Channel points" value={watchingPoints?.balance != null ? watchingPoints.balance.toLocaleString() : "—"} detail={lastPointClaim ? "Bonus claimed" : watchingPoints ? "Monitoring" : "Not monitored"} />
+                <StatusCell label="Campaign discovery" value={campaignSource} detail={state.campaign_source === "third_party" ? "Twitch inventory stays authoritative" : "Direct from Twitch"} />
               </section>
 
               <section className="grid gap-5 lg:grid-cols-[minmax(0,1.3fr)_minmax(280px,.7fr)]">
@@ -450,9 +497,11 @@ export function Dashboard({ session, onSignedOut }: Props) {
         <TabsContent value="channels" className="min-h-0 overflow-hidden pt-5"><Channels state={state} busy={busy} onSelect={(id) => runAction("channel", "/api/channels/select", { method: "POST", body: JSON.stringify({ channel_id: id }) })} /></TabsContent>
         <TabsContent value="games" className="min-h-0 overflow-hidden pt-5"><GameRules draft={settingsDraft} dirty={settingsDirty} busy={busy} onChange={changeSetting} onSave={saveSettings} /></TabsContent>
         <TabsContent value="predictions" className="min-h-0 overflow-hidden pt-5"><Predictions predictions={state.predictions} draft={settingsDraft} dirty={settingsDirty} busy={busy} onChange={changeSetting} onSave={saveSettings} /></TabsContent>
-        <TabsContent value="settings" className="min-h-0 overflow-hidden pt-5"><SettingsPanel draft={settingsDraft} dirty={settingsDirty} busy={busy} session={session} notifications={state.notifications} notificationDraft={notificationDraft} notificationDirty={notificationDirty} notificationMessage={notificationMessage} onSignedOut={onSignedOut} onChange={changeSetting} onNotificationChange={changeNotification} onSave={saveSettings} onSaveNotifications={saveNotifications} onTestNotifications={testNotifications} onRemoveNotifications={removeNotifications} onInvalidate={resetTwitch} onImport={importTwitch} onDeviceLogin={deviceLogin} /></TabsContent>
+        <TabsContent value="settings" className="min-h-0 overflow-hidden pt-5"><SettingsPanel draft={settingsDraft} dirty={settingsDirty} busy={busy} session={session} notifications={state.notifications} notificationDraft={notificationDraft} notificationDirty={notificationDirty} notificationMessage={notificationMessage} loginUrl={state.android_login_url || ""} onSignedOut={onSignedOut} onChange={changeSetting} onNotificationChange={changeNotification} onSave={saveSettings} onSaveNotifications={saveNotifications} onTestNotifications={testNotifications} onRemoveNotifications={removeNotifications} onInvalidate={resetTwitch} onImport={importTwitch} onImportRedirect={importTwitchRedirect} onDeviceLogin={deviceLogin} /></TabsContent>
         <TabsContent value="logs" className="min-h-0 overflow-hidden pt-5"><Logs logs={state.logs} /></TabsContent>
       </Tabs>
+
+      <AnimatePresence>{pointNotice && <motion.div role="status" aria-live="polite" initial={reduce ? false : { opacity: 0, y: 8 }} animate={{ opacity: 1, y: 0 }} exit={{ opacity: 0, y: 8 }} className="fixed bottom-16 right-4 z-50 max-w-sm rounded-xl border border-emerald-500/25 bg-card px-4 py-3 text-sm text-foreground shadow-lg"><span className="mr-2 text-emerald-500">●</span>{pointNotice}</motion.div>}</AnimatePresence>
 
       <footer className="shrink-0 border-t border-border bg-background">
         <div className="mx-auto flex max-w-[1500px] flex-col gap-2 px-4 py-3 text-xs text-muted-foreground sm:flex-row sm:items-center sm:justify-between sm:px-6">
@@ -466,6 +515,10 @@ export function Dashboard({ session, onSignedOut }: Props) {
 
 function OverviewSkeleton() {
   return <div className="space-y-7"><Skeleton className="h-[420px] rounded-2xl" /><div className="grid grid-cols-2 gap-5 sm:grid-cols-4">{Array.from({ length: 4 }, (_, index) => <Skeleton key={index} className="h-16" />)}</div><div className="grid gap-5 lg:grid-cols-2"><Skeleton className="h-64 rounded-2xl" /><Skeleton className="h-64 rounded-2xl" /></div></div>
+}
+
+function StatusCell({ label, value, detail }: { label: string; value: string; detail: string }) {
+  return <div className="min-w-0 border-b border-border p-4 last:border-b-0 sm:[&:nth-last-child(-n+2)]:border-b-0 sm:[&:nth-child(odd)]:border-r lg:border-b-0 lg:border-r lg:last:border-r-0"><p className="text-xs text-muted-foreground">{label}</p><p className="mt-1 truncate font-semibold">{value}</p><p className="mt-1 truncate text-xs text-muted-foreground">{detail}</p></div>
 }
 
 function PageFrame({ title, description, actions, navigation, children }: { title: string; description: string; actions?: ReactNode; navigation?: ReactNode; children: ReactNode }) {
@@ -646,7 +699,7 @@ function SaveActions({ dirty, busy, onSave }: { dirty: boolean; busy: string; on
   return <div className="flex flex-wrap gap-2"><Button variant="outline" disabled={!dirty || saving} onClick={() => onSave(false)}><FloppyDiskIcon />{busy === "settings" ? "Saving" : "Save"}</Button><Button disabled={saving} onClick={() => onSave(true)}><ArrowsClockwiseIcon />{busy === "settings-reload" ? "Saving and reloading" : "Save and reload"}</Button></div>
 }
 
-function SettingsPanel({ draft, dirty, busy, session, notifications, notificationDraft, notificationDirty, notificationMessage, onChange, onNotificationChange, onSave, onSaveNotifications, onTestNotifications, onRemoveNotifications, onInvalidate, onImport, onDeviceLogin, onSignedOut }: { draft: Partial<Settings>; dirty: boolean; busy: string; session: SessionMeta; notifications: Partial<NotificationSettings>; notificationDraft: NotificationDraft; notificationDirty: boolean; notificationMessage: string; onChange: SettingsChange; onNotificationChange: NotificationChange; onSave: (reload: boolean) => void; onSaveNotifications: () => void; onTestNotifications: () => void; onRemoveNotifications: () => void; onInvalidate: () => void; onImport: (token: string) => Promise<boolean>; onDeviceLogin: () => void; onSignedOut: () => void }) {
+function SettingsPanel({ draft, dirty, busy, session, notifications, notificationDraft, notificationDirty, notificationMessage, loginUrl, onChange, onNotificationChange, onSave, onSaveNotifications, onTestNotifications, onRemoveNotifications, onInvalidate, onImport, onImportRedirect, onDeviceLogin, onSignedOut }: { draft: Partial<Settings>; dirty: boolean; busy: string; session: SessionMeta; notifications: Partial<NotificationSettings>; notificationDraft: NotificationDraft; notificationDirty: boolean; notificationMessage: string; loginUrl: string; onChange: SettingsChange; onNotificationChange: NotificationChange; onSave: (reload: boolean) => void; onSaveNotifications: () => void; onTestNotifications: () => void; onRemoveNotifications: () => void; onInvalidate: () => void; onImport: (token: string) => Promise<boolean>; onImportRedirect: (redirectUrl: string) => Promise<boolean>; onDeviceLogin: () => void; onSignedOut: () => void }) {
   const [section, setSection] = useState("mining")
   const priorityOnly = draft.priority_mode === PRIORITY_ONLY
   const setPriorityMode = (value: string) => { onChange("priority_mode", value); if (value !== PRIORITY_ONLY) onChange("farm_unlinked", false) }
@@ -702,7 +755,7 @@ function SettingsPanel({ draft, dirty, busy, session, notifications, notificatio
       <SettingsGroup title="Security" icon={<KeyIcon />}>
         <div className="flex flex-col items-start justify-between gap-4 sm:flex-row"><div className="max-w-xl"><h3 className="text-sm font-medium">Administrator password</h3><p className="mt-1 text-sm leading-relaxed text-muted-foreground">Protect access to this dashboard. Changing the password signs out every website session without stopping the miner.</p></div><div className="shrink-0"><PasswordDialog session={session} onSignedOut={onSignedOut} /></div></div>
         <Separator />
-        <div><h3 className="text-sm font-medium">Twitch authorization</h3><p className="mt-1 max-w-2xl text-sm leading-relaxed text-muted-foreground">Device login needs no browser on this server. Saved sessions survive updates; if Twitch revokes access, activate a new code. Browser token import may require Chromium.</p><div className="mt-4 flex flex-wrap gap-2"><DeviceLoginDialog busy={!!busy} onConfirm={onDeviceLogin} /><ImportTokenDialog busy={busy === "import-token"} onImport={onImport} /></div></div>
+        <div><h3 className="text-sm font-medium">Twitch authorization</h3><p className="mt-1 max-w-2xl text-sm leading-relaxed text-muted-foreground">Mobile login runs entirely in a browser on your phone or computer, then imports the final Twitch address. No browser runs on this server. Existing sessions survive updates.</p><div className="mt-4 flex flex-wrap gap-2"><AndroidLoginDialog busy={busy === "android-login"} loginUrl={loginUrl} onImport={onImportRedirect} /><DeviceLoginDialog busy={!!busy} onConfirm={onDeviceLogin} /><ImportTokenDialog busy={busy === "import-token"} onImport={onImport} /></div></div>
         <Separator />
         <div className="flex flex-col items-start justify-between gap-4 sm:flex-row"><div className="max-w-xl"><h3 className="text-sm font-medium">Reset Twitch session</h3><p className="mt-1 text-sm leading-relaxed text-muted-foreground">Remove the miner's saved authorization and sign in again. This does not log you out of Twitch in your browser.</p></div><div className="shrink-0"><ResetTwitchDialog busy={busy === "invalidate"} onConfirm={onInvalidate} /></div></div>
       </SettingsGroup>
@@ -734,6 +787,16 @@ function DeviceLoginDialog({ busy, onConfirm }: { busy: boolean; onConfirm: () =
   return <Dialog><DialogTrigger render={<Button variant="outline" disabled={busy} />}><KeyIcon />Device login</DialogTrigger><DialogContent className="sm:max-w-md"><DialogHeader><DialogTitle>Use browser-free Twitch login?</DialogTitle><DialogDescription>The miner will restart in device mode. Activate the code using Twitch on any phone or computer, then close that browser. No browser runs on this server. Your saved browser cookies are kept separately.</DialogDescription></DialogHeader><p className="text-sm leading-relaxed text-muted-foreground">If Twitch revokes this session, you must activate a new code. Automatic token renewal is not guaranteed.</p><DialogFooter><DialogClose render={<Button variant="outline" />}>Cancel</DialogClose><DialogClose render={<Button onClick={onConfirm} />}>Use device login</DialogClose></DialogFooter></DialogContent></Dialog>
 }
 
+function AndroidLoginDialog({ busy, loginUrl, onImport }: { busy: boolean; loginUrl: string; onImport: (redirectUrl: string) => Promise<boolean> }) {
+  const [open, setOpen] = useState(false)
+  const [redirectUrl, setRedirectUrl] = useState("")
+  async function submit(event: FormEvent) {
+    event.preventDefault()
+    if (await onImport(redirectUrl)) { setRedirectUrl(""); setOpen(false) }
+  }
+  return <Dialog open={open} onOpenChange={(next) => { setOpen(next); if (!next) setRedirectUrl("") }}><DialogTrigger render={<Button disabled={busy || !loginUrl} />}><GlobeIcon />Mobile login</DialogTrigger><DialogContent className="sm:max-w-lg"><DialogHeader><DialogTitle>Sign in with Twitch on your device</DialogTitle><DialogDescription>Open Twitch on this phone or computer, sign in, then copy the final address from the browser and paste it below. DropForge never receives your Twitch password and no browser is launched on the server.</DialogDescription></DialogHeader><ol className="list-decimal space-y-2 pl-5 text-sm text-muted-foreground"><li><a className="font-medium text-primary underline-offset-4 hover:underline" href={loginUrl} target="_blank" rel="noreferrer">Open Twitch mobile login</a>.</li><li>Complete sign-in and approval.</li><li>Copy the entire final address, including <code>#access_token=…</code>.</li></ol><form className="space-y-4" onSubmit={submit}><Field label="Final Twitch address" description="The token is sent only to this DropForge server and Twitch."><Input type="url" autoComplete="off" placeholder="https://www.twitch.tv/#access_token=…" value={redirectUrl} onChange={(event) => setRedirectUrl(event.target.value)} required /></Field><DialogFooter><DialogClose render={<Button type="button" variant="outline" />}>Cancel</DialogClose><Button type="submit" disabled={busy || !redirectUrl.trim()}>{busy ? "Validating" : "Import login"}</Button></DialogFooter></form></DialogContent></Dialog>
+}
+
 function ImportTokenDialog({ busy, onImport }: { busy: boolean; onImport: (token: string) => Promise<boolean> }) {
   const [open, setOpen] = useState(false)
   const [token, setToken] = useState("")
@@ -750,6 +813,6 @@ function Logs({ logs }: { logs: string[] }) {
   const visible = useMemo(() => filterLogs(logs, filter, query), [logs, filter, query])
   const controls = <div className="flex gap-2"><div className="relative min-w-0 flex-1"><MagnifyingGlassIcon className="absolute left-3 top-1/2 -translate-y-1/2 text-muted-foreground" /><Input aria-label="Search logs" className="h-9 pl-9 sm:w-64" placeholder="Search logs" value={query} onChange={(event) => setQuery(event.target.value)} /></div><select aria-label="Log category" className="h-9 min-w-0 rounded-lg border border-input bg-background px-2 text-sm" value={filter} onChange={(event) => setFilter(event.target.value as LogFilter)}>{(["All", "Errors", ...logCategories] as LogFilter[]).map((category) => <option key={category}>{category}</option>)}</select></div>
   return <PageFrame title="Logs" description={`Newest first · ${visible.length} of ${logs.length} buffered messages`} actions={controls}>
-    <div className="overflow-hidden rounded-2xl border border-border bg-card">{visible.length ? visible.map((entry) => <div key={`${entry.index}-${entry.message}`} className="flex flex-col items-start gap-2 border-b border-border/60 px-4 py-3 last:border-0 sm:flex-row sm:gap-4"><Badge variant="secondary" className={cn("shrink-0 sm:w-28 sm:justify-center", entry.error && "text-destructive")}>{entry.category}</Badge><pre className={cn("min-w-0 whitespace-pre-wrap break-words font-mono text-xs leading-6", entry.error ? "text-destructive" : "text-foreground/85")}>{entry.message}</pre></div>) : <p className="p-8 text-center text-sm text-muted-foreground">{logs.length ? "No messages match your filters." : "No log messages yet."}</p>}</div>
+    <div className="overflow-hidden rounded-xl border border-border bg-card">{visible.length ? visible.map((entry) => <div key={`${entry.index}-${entry.message}`} className="grid grid-cols-[auto_minmax(0,1fr)] items-baseline gap-2 border-b border-border/60 px-3 py-1.5 last:border-0"><Badge variant="secondary" className={cn("h-5 shrink-0 px-1.5 text-[10px]", entry.category === "Drops" && "text-emerald-600 dark:text-emerald-400", entry.category === "Badges" && "text-violet-600 dark:text-violet-400", entry.category === "Authentication" && "text-amber-600 dark:text-amber-400", entry.category === "Network" && "text-cyan-600 dark:text-cyan-400", entry.category === "Mining" && "text-orange-600 dark:text-orange-400", entry.error && "text-destructive")}>{entry.category}</Badge><pre className={cn("min-w-0 whitespace-pre-wrap break-words font-mono text-xs leading-5", entry.error ? "text-destructive" : "text-foreground/85")}>{entry.message}</pre></div>) : <p className="p-8 text-center text-sm text-muted-foreground">{logs.length ? "No messages match your filters." : "No log messages yet."}</p>}</div>
   </PageFrame>
 }

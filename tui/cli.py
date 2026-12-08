@@ -852,8 +852,37 @@ class PortableCLIManager(TUIManager):
     def _rich_dashboard(self, width: int, available_height: int) -> str:
         console = _console(width)
         drop = self.state.current_drop
-        watching = next((ch.name for ch in self.state.channels.values() if ch.watching), "-")
-        watched_points = next((prediction.get("balance") for prediction in self.state.predictions if prediction.get("channel", "").lower() == watching.lower()), None)
+        watched_channel = next((ch for ch in self.state.channels.values() if ch.watching), None)
+        watching = watched_channel.name if watched_channel else "-"
+        priority_streamer = bool(
+            watched_channel
+            and watched_channel.name.lower()
+            in {name.lower() for name in self.state.streamers}
+        )
+        watched_points = next(
+            (
+                prediction.get("balance")
+                for prediction in self.state.predictions
+                if prediction.get("channel", "").lower() == watching.lower()
+            ),
+            None,
+        )
+        watched_prediction = next(
+            (
+                prediction
+                for prediction in self.state.predictions
+                if prediction.get("channel", "").lower() == watching.lower()
+            ),
+            None,
+        )
+        prediction_settings = self.state.prediction_settings
+        betting = (
+            "off"
+            if not prediction_settings.get("auto_bet")
+            else "dry run"
+            if prediction_settings.get("dry_run", True)
+            else "armed"
+        )
         websockets = sum(1 for ws in self.state.websockets.values() if "connected" in ws.status.lower())
         spinner = self._spinner_char()
         narrow = width < 60
@@ -864,9 +893,10 @@ class PortableCLIManager(TUIManager):
         status_table.add_column()
         status_icon = _status_icon(self.state.status)
         status_table.add_row("Status", Text(f"{status_icon} {self.state.status}", style=_C_TEXT))
-        if not narrow:
-            status_table.add_row("Watching", Text(watching, style=_C_CYAN if watching != "-" else _C_DIM))
-            status_table.add_row("Channel points", Text(f"{watched_points:,}" if watched_points is not None else "-", style=_C_AMBER))
+        status_table.add_row("Watching", Text(f"{watching}{' · priority' if priority_streamer else ''}", style=_C_CYAN if watching != "-" else _C_DIM))
+        status_table.add_row("Betting", Text(f"{betting} · {(watched_prediction or {}).get('status', 'idle')}", style=_C_GREEN if betting == "armed" else _C_DIM))
+        status_table.add_row("Channel points", Text(f"{watched_points:,}" if watched_points is not None else "-", style=_C_AMBER))
+        status_table.add_row("Campaigns", Text(self.state.campaign_source, style=_C_CYAN))
         status_table.add_row("Websockets", Text(f"{spinner} {websockets} connected", style=_C_GREEN if websockets > 0 else _C_YELLOW))
         status_table.add_row("Mode", Text(self.state.priority_mode, style=_C_AMBER))
         status_table.add_row("Farm unlinked", Text("on" if self.state.farm_unlinked else "off", style=_C_GREEN if self.state.farm_unlinked else _C_DIM))
@@ -905,6 +935,9 @@ class PortableCLIManager(TUIManager):
             from rich.columns import Columns as RichColumns
             panels = RichColumns([status_panel, progress_panel], padding=1, expand=False)
             console.print(panels)
+
+        if self.state.point_notice and self.state.point_notice_until > time.monotonic():
+            console.print(Panel(self.state.point_notice, border_style=_C_GREEN, title="Channel points"))
 
         # Logs section
         console.print(f"[bold {_C_DIM}]{'─' * width}[/]")

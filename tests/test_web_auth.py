@@ -190,6 +190,33 @@ class WebResponseTests(unittest.IsolatedAsyncioTestCase):
             self.assertNotIn(secret, str(body))
             app["controller"].import_twitch_token.assert_awaited_once_with(secret)
 
+    async def test_mobile_login_imports_final_redirect_without_echoing_it(self):
+        with tempfile.TemporaryDirectory() as directory:
+            auth_path = Path(directory, "auth.sqlite3")
+            AuthStore(auth_path).provision(
+                "correct horse battery", "recovery-code-long-enough"
+            )
+            app = create_app(auth_path, Path(directory), auto_start=False)
+            app["controller"].import_twitch_redirect = AsyncMock(
+                return_value={"client": "Twitch Android", "user_id": 123, "campaign_count": 42}
+            )
+            async with TestClient(TestServer(app)) as client:
+                login = await client.post(
+                    "/api/login", json={"password": "correct horse battery"}
+                )
+                csrf = (await login.json())["csrf_token"]
+                redirect = "https://www.twitch.tv/#access_token=secret_mobile_token&scope="
+                response = await client.post(
+                    "/api/twitch/android-login",
+                    headers={"X-CSRF-Token": csrf},
+                    json={"redirect_url": redirect},
+                )
+                body = await response.json()
+
+            self.assertEqual(response.status, 200)
+            self.assertNotIn("secret_mobile_token", str(body))
+            app["controller"].import_twitch_redirect.assert_awaited_once_with(redirect)
+
 
 if __name__ == "__main__":
     unittest.main()

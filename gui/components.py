@@ -545,14 +545,14 @@ class LoginForm:
 
         self._confirm = asyncio.Event()
         self._auth_choice = asyncio.Event()
-        self._imported_token = ""
+        self._imported_token: str | None = ""
         buttons = ttk.Frame(frame)
         buttons.grid(column=0, row=4, columnspan=2, sticky="ew")
         buttons.columnconfigure((0, 1), weight=1)
         self._button = ttk.Button(
             buttons,
-            text="Open Twitch",
-            command=lambda: webopen(URL("https://www.twitch.tv/drops/campaigns")),
+            text="Sign in with browser",
+            command=self._choose_browser,
             state="disabled",
         )
         self._button.grid(column=0, row=0, sticky="ew")
@@ -573,6 +573,10 @@ class LoginForm:
             self._imported_token = token.strip()
             self._auth_choice.set()
 
+    def _choose_browser(self) -> None:
+        self._imported_token = None
+        self._auth_choice.set()
+
     def report_import_error(self, message: str) -> None:
         messagebox.showerror(
             "Import Twitch session",
@@ -580,11 +584,11 @@ class LoginForm:
             parent=self._manager._root,
         )
 
-    async def ask_auth_token(self) -> str:
+    async def ask_auth_token(self) -> str | None:
         self.update(_("gui", "login", "required"), None)
         self._manager.grab_attention(sound=False)
         self._auth_choice.clear()
-        self._button.config(state="normal")
+        self._button.config(state="normal", command=self._choose_browser)
         self._import_button.config(state="normal")
         try:
             await self._manager.coro_unless_closed(self._auth_choice.wait())
@@ -609,10 +613,7 @@ class LoginForm:
             self._button.config(state="normal", command=self._confirm.set)
             await self._manager.coro_unless_closed(self._confirm.wait())
         finally:
-            self._button.config(
-                state="disabled",
-                command=lambda: webopen(URL("https://www.twitch.tv/drops/campaigns")),
-            )
+            self._button.config(state="disabled", command=self._choose_browser)
 
     async def ask_login(self) -> LoginData:
         self.update(_("gui", "login", "required"), None)

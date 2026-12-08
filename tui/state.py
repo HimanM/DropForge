@@ -133,6 +133,9 @@ class TUIState:
     logs: list[str] = field(default_factory=list)
     splash_shown: bool = False
     spinner_tick: int = 0
+    point_notice: str = ""
+    point_notice_until: float = 0.0
+    campaign_source: str = "Twitch internal"
 
     def add_log(self, message: str) -> None:
         self.logs.append(message)

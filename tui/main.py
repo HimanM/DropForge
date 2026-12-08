@@ -6,18 +6,25 @@ import io
 import getpass
 import logging
 import os
+import shutil
 import signal
 import sys
 import traceback
 import warnings
+import webbrowser
 from typing import NoReturn, TYPE_CHECKING
 
 from core.constants import FILE_FORMATTER, LOCK_PATH, LOG_PATH, LOGGING_LEVELS, SELF_PATH
-from core.exceptions import CaptchaRequired
+from core.exceptions import CaptchaRequired, LoginException
 from core.settings import Settings
 from core.translate import _
 from core.utils import lock_file
-from network.twitch import Twitch, import_auth_token
+from network.twitch import (
+    TWITCH_BROWSER_LOGIN_URL,
+    Twitch,
+    auth_token_from_browser_redirect,
+    import_auth_token,
+)
 from tui.cli import PortableCLIManager
 from tui.manager import TUIManager
 from version import __version__
@@ -59,6 +66,7 @@ class ParsedArgs(argparse.Namespace):
     dump: bool
     frontend: str
     import_token: bool
+    browser_login: bool
 
     @property
     def logging_level(self) -> int:
@@ -87,10 +95,17 @@ def parse_args(argv: list[str] | None = None) -> ParsedArgs:
         description="DropForge terminal interface for mining timed Twitch drops.",
     )
     parser.add_argument("--version", action="version", version=f"v{__version__}")
-    parser.add_argument(
+    login = parser.add_mutually_exclusive_group()
+    login.add_argument(
         "--import-token",
         action="store_true",
         help="Validate and import an existing Twitch auth-token cookie, then exit.",
+    )
+    login.add_argument(
+        "--login",
+        dest="browser_login",
+        action="store_true",
+        help="Sign in through the system browser, save the Twitch session, then exit.",
     )
     parser.add_argument(
         "frontend",
@@ -195,11 +210,31 @@ def main(argv: list[str] | None = None) -> int:
     if sys.version_info < (3, 10):
         raise RuntimeError("Python 3.10 or higher is required")
 
-    if args.import_token:
+    if args.import_token or args.browser_login:
         try:
-            result = asyncio.run(import_auth_token(getpass.getpass("Twitch auth-token cookie: ")))
-        except ValueError as exc:
-            print(f"Token not imported: {exc}", file=sys.stderr)
+            if args.browser_login:
+                browser = (
+                    webbrowser.get("firefox")
+                    if sys.platform.startswith("linux") and shutil.which("firefox")
+                    else webbrowser
+                )
+                with warnings.catch_warnings():
+                    warnings.simplefilter("ignore", ResourceWarning)
+                    opened = browser.open(TWITCH_BROWSER_LOGIN_URL, new=2)
+                if not opened:
+                    print(f"Open this address in a supported browser:\n{TWITCH_BROWSER_LOGIN_URL}")
+                token = auth_token_from_browser_redirect(
+                    getpass.getpass(
+                        "After signing in, paste the final Twitch address from the browser: "
+                    )
+                )
+            else:
+                token = getpass.getpass("Twitch auth-token cookie: ")
+            result = asyncio.run(import_auth_token(token))
+        except (LoginException, ValueError) as exc:
+            print(f"Twitch session not saved: {exc}", file=sys.stderr)
+            if args.import_token and "integrity" in str(exc).lower():
+                print("Use 'tdminer --login' to avoid desktop token integrity checks.", file=sys.stderr)
             return 2
         print(
             f"Twitch session imported for user {result['user_id']} "

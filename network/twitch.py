@@ -1,12 +1,14 @@
 from __future__ import annotations
 
 import json
+import re
 import asyncio
 import logging
 import inspect
 import os
 import shutil
 from http.cookies import SimpleCookie
+from urllib.parse import parse_qs, urlsplit
 from time import monotonic, time
 from copy import deepcopy
 from itertools import chain
@@ -74,10 +76,23 @@ logger = logging.getLogger("TwitchDrops")
 gql_logger = logging.getLogger("TwitchDrops.gql")
 PERSISTED_QUERY_WARNING_AFTER = 15 * 60
 AUTH_CLIENTS = (ClientType.ANDROID_APP, ClientType.MOBILE_WEB, ClientType.WEB)
+TWITCH_BROWSER_LOGIN_URL = (
+    f"https://www.twitch.tv/login?client_id={ClientType.ANDROID_APP.CLIENT_ID}&"
+    f"redirect_params=client_id%3D{ClientType.ANDROID_APP.CLIENT_ID}%26"
+    "redirect_uri%3Dhttps%253A%252F%252Fwww.twitch.tv%252F%26response_type%3Dtoken"
+)
 
 
 def _client_for_id(client_id: object) -> ClientInfo | None:
     return next((client for client in AUTH_CLIENTS if client.CLIENT_ID == client_id), None)
+
+
+def auth_token_from_browser_redirect(value: str) -> str:
+    redirect = urlsplit(value.strip())
+    token = parse_qs(redirect.fragment).get("access_token", [""])[0]
+    if redirect.hostname != "www.twitch.tv" or not token:
+        raise ValueError("Paste the final Twitch address containing '#access_token='.")
+    return token
 
 
 async def validate_auth_token(
@@ -207,6 +222,41 @@ async def import_auth_token(
     }
 
 
+async def acquire_browser_auth_token(
+    message: abc.Callable[[str], None] = print,
+) -> str:
+    """Obtain an Android-client token through Twitch's browser login."""
+    import zendriver
+
+    client_info = ClientType.ANDROID_APP
+    message(_("login", "chrome", "startup"))
+    browser: Any = None
+    try:
+        browser = await zendriver.start()
+        await browser.get(TWITCH_BROWSER_LOGIN_URL)
+        message(_("login", "chrome", "login_to_complete"))
+        while (
+            await browser.test_connection()
+            and browser.main_tab is not None
+            and not str(browser.main_tab.url).startswith(
+                "https://www.twitch.tv/#access_token="
+            )
+        ):
+            await asyncio.sleep(0.5)
+
+        if await browser.test_connection() and browser.main_tab is not None:
+            match = re.search(r"[#&]access_token=([^&]+)", str(browser.main_tab.url), re.I)
+            if match is not None:
+                return match.group(1)
+            raise LoginException(_("login", "chrome", "no_token"))
+        raise LoginException(_("login", "chrome", "closed_window"))
+    except FileNotFoundError as exc:
+        raise LoginException("No supported Chrome or Chromium browser was found.") from exc
+    finally:
+        if browser is not None:
+            await browser.stop()
+
+
 class SkipExtraJsonDecoder(json.JSONDecoder):
     def decode(self, s: str, *args):
         # skip whitespace check
@@ -277,10 +327,13 @@ class _AuthState:
         ask_auth_token = getattr(login_form, "ask_auth_token", None)
         if ask_auth_token is None:
             raise LoginException(
-                "Twitch device login no longer grants Drops access. Import a browser auth-token."
+                "This frontend cannot open Twitch's browser login."
             )
         while True:
             imported_token = await ask_auth_token()
+            if imported_token is None:
+                self._twitch._client_type = ClientType.ANDROID_APP
+                return await self._browser_login()
             if not imported_token:
                 continue
             try:
@@ -297,6 +350,12 @@ class _AuthState:
                 self._twitch.print(f"Token import error: {exc}")
                 if hasattr(login_form, "report_import_error"):
                     login_form.report_import_error(str(exc))
+
+    async def _browser_login(self) -> str:
+        client_info: ClientInfo = self._twitch._client_type
+        if client_info is not ClientType.ANDROID_APP:
+            raise RuntimeError("Browser login requires the Twitch Android client")
+        return await acquire_browser_auth_token(self._twitch.print)
 
     async def _login(self) -> str:
         logger.info("Login flow started")

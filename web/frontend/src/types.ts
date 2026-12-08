@@ -136,6 +136,8 @@ export type NotificationSettings = {
 
 export type MinerState = {
   login_method?: "browser" | "device"
+  android_login_url?: string
+  campaign_source?: "twitch" | "third_party" | "pending" | "unavailable"
   auth_alert?: { kind?: string; message?: string; requires_login?: boolean; since?: number }
   status: string
   icon_state: string

@@ -4,6 +4,7 @@ import asyncio
 import logging
 from dataclasses import dataclass
 from datetime import datetime, timezone
+from time import monotonic
 from typing import Any, TYPE_CHECKING
 
 from yarl import URL
@@ -98,14 +99,13 @@ class TUILogin:
         await asyncio.sleep(0)
         return LoginData("", "", "")
 
-    async def ask_auth_token(self) -> str:
-        self.update("Import Twitch auth-token", None)
+    async def ask_auth_token(self) -> str | None:
+        self.update("Twitch browser login", None)
         self._manager.print(
-            "Twitch device login no longer grants Drops access. "
-            "Import a Twitch browser auth-token here, or restart with --import-token."
+            "Opening Twitch in a browser. Complete the login there to continue."
         )
-        await self._manager.coro_unless_closed(asyncio.Event().wait())
-        return ""
+        await asyncio.sleep(0)
+        return None
 
     async def ask_enter_code(self, page_url: URL, user_code: str) -> None:
         url = str(page_url)
@@ -374,6 +374,12 @@ class TUIManager:
         self._app_ready = asyncio.Event()
         self._app: TwitchDropsTUI | None = None
         self._app_task: asyncio.Task[Any] | None = None
+        self.state.campaign_source = {
+            "twitch": "Twitch internal",
+            "third_party": "Catalogue fallback",
+            "unavailable": "Unavailable",
+            "pending": "Discovering",
+        }.get(getattr(twitch, "campaign_source", "twitch"), "Twitch internal")
 
         self.status = TUIStatus(self)
         self.websockets = TUIWebsocketStatus(self)
@@ -534,6 +540,14 @@ class TUIManager:
         append_log_later = getattr(self._app, "append_log_later", None)
         if append_log_later is not None:
             append_log_later(line)
+        if message.startswith("Claimed channel points bonus") or (
+            message.startswith("Earned ") and " channel points" in message
+        ):
+            self.state.point_notice = message
+            self.state.point_notice_until = monotonic() + 3
+            notice = getattr(self._app, "show_point_notice_later", None)
+            if notice is not None:
+                notice(message)
 
     def selected_channel_id(self) -> str | None:
         if self._app is None or not self._app.is_running or not self._app.is_mounted:
@@ -566,6 +580,7 @@ class TUIManager:
 
     def update_predictions(self, predictions: list[dict[str, Any]]) -> None:
         self.state.predictions = predictions
+        self.refresh_status()
         refresh = getattr(self._app, "refresh_predictions_later", None)
         if refresh is not None:
             refresh()

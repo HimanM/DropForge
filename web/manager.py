@@ -228,6 +228,7 @@ class WebManager(TUIManager):
                 "connection_quality": int(self._twitch.settings.connection_quality),
             },
             "selected_channel_id": self._selected_channel_id,
+            "campaign_source": getattr(self._twitch, "campaign_source", "pending"),
             "predictions": self.state.predictions,
             "logs": self.state.logs[-200:],
         }

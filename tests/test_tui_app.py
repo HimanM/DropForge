@@ -3,7 +3,10 @@ from datetime import datetime, timezone
 from types import SimpleNamespace
 from unittest.mock import PropertyMock, patch
 
+from textual.widgets import Button, TabbedContent
+
 from core.constants import PriorityMode, State
+from core.settings import PredictionSettings, default_settings
 from tui.app import TwitchDropsTUI
 from tui.manager import TUIManager
 from tui.state import CampaignSnapshot, DropSnapshot, TUIState
@@ -32,6 +35,12 @@ class TUIApplicationTests(unittest.IsolatedAsyncioTestCase):
             on_set_skip_unfinishable_drops=callbacks.get("on_set_skip_unfinishable_drops", lambda enabled: None),
             on_set_trust_allowed_channels=callbacks.get(
                 "on_set_trust_allowed_channels", lambda enabled: None
+            ),
+            on_set_idle_streamer_watch=callbacks.get(
+                "on_set_idle_streamer_watch", lambda enabled: None
+            ),
+            on_set_prediction_settings=callbacks.get(
+                "on_set_prediction_settings", lambda settings: None
             ),
             on_ready=on_ready,
         )
@@ -112,8 +121,56 @@ class TUIApplicationTests(unittest.IsolatedAsyncioTestCase):
 
         async with app.run_test(size=(60, 18)) as pilot:
             await pilot.pause()
+            self.assertTrue(app.screen.has_class("narrow"))
             self.assertTrue(app.query_one("#channels-table").is_mounted)
             self.assertTrue(app.query_one("#campaigns-table").is_mounted)
+
+    async def test_app_uses_compact_layout_at_medium_width(self):
+        app = self.make_app()
+
+        async with app.run_test(size=(80, 24)) as pilot:
+            await pilot.pause()
+            self.assertTrue(app.screen.has_class("compact"))
+            self.assertFalse(app.screen.has_class("narrow"))
+
+    async def test_prediction_settings_are_labeled_and_editable(self):
+        state = TUIState()
+        state.prediction_settings = dict(default_settings["predictions"])
+        saved = []
+        app = self.make_app(state, on_set_prediction_settings=saved.append)
+
+        async with app.run_test(size=(103, 30)) as pilot:
+            await pilot.pause()
+            labels = {str(label.render()) for label in app.query(".prediction-field Label")}
+            self.assertTrue({
+                "Minimum bet (-1 auto)", "Maximum bet", "Points reserve",
+                "Minimum users", "Minimum pool", "Required edge %",
+                "Short limit (sec)", "Short lead (sec)",
+                "Long wait (sec)", "Long lead (0=off)",
+            }.issubset(labels))
+            self.assertEqual(
+                "OFF - Auto bet",
+                str(app.query_one("#prediction-auto-bet").label),
+            )
+            self.assertEqual("25", app.query_one("#prediction-min-users").value)
+
+            app.query_one("#prediction-min-users").value = "50"
+            app.on_button_pressed(SimpleNamespace(button=SimpleNamespace(id="save-predictions")))
+
+        self.assertEqual(set(PredictionSettings.__required_keys__), set(saved[0]))
+        self.assertEqual(50, saved[0]["min_users"])
+
+    async def test_prediction_save_button_stays_visible_in_small_terminal(self):
+        app = self.make_app()
+
+        async with app.run_test(size=(60, 18)) as pilot:
+            app.query_one(TabbedContent).active = "predictions-tab"
+            await pilot.pause()
+            button = app.query_one("#save-predictions", Button)
+
+            self.assertTrue(button.display)
+            self.assertLess(button.region.y, app.size.height)
+            self.assertIn("Campaigns: Twitch internal", str(app.query_one("#activity-text").render()))
 
     async def test_login_actions_only_show_for_pending_device_login(self):
         state = TUIState()
