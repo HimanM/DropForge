@@ -15,6 +15,8 @@ from network.integrity import _stop_browser, acquire_integrity_token
 from network.twitch import (
     Twitch,
     _AuthState,
+    acquire_browser_auth_token,
+    auth_token_from_browser_redirect,
     _client_for_id,
     import_auth_token,
     validate_auth_token,
@@ -37,6 +39,16 @@ class _Request:
 
 
 class TwitchAuthTests(unittest.TestCase):
+    def test_extracts_token_from_browser_login_redirect(self):
+        self.assertEqual(
+            auth_token_from_browser_redirect(
+                "https://www.twitch.tv/#access_token=android_token&scope="
+            ),
+            "android_token",
+        )
+        with self.assertRaisesRegex(ValueError, "final Twitch address"):
+            auth_token_from_browser_redirect("https://example.com/#access_token=secret")
+
     def test_mobile_web_client_is_default(self):
         twitch = Twitch(
             SimpleNamespace(),
@@ -45,7 +57,7 @@ class TwitchAuthTests(unittest.TestCase):
         self.assertIs(twitch._client_type, ClientType.MOBILE_WEB)
         self.assertIs(_client_for_id(ClientType.MOBILE_WEB.CLIENT_ID), ClientType.MOBILE_WEB)
 
-    def test_frontend_without_token_import_reports_supported_login_method(self):
+    def test_frontend_without_login_support_reports_supported_login_method(self):
         twitch = SimpleNamespace(
             _client_type=ClientType.MOBILE_WEB,
             gui=SimpleNamespace(login=SimpleNamespace()),
@@ -53,7 +65,7 @@ class TwitchAuthTests(unittest.TestCase):
         auth = _AuthState(twitch)
         auth.device_id = "test-device"
 
-        with self.assertRaisesRegex(LoginException, "Import a browser auth-token"):
+        with self.assertRaisesRegex(LoginException, "cannot open Twitch's browser login"):
             asyncio.run(auth._oauth_login())
 
     def test_windows_integrity_stops_the_browser_process_tree(self):
@@ -411,6 +423,40 @@ class TwitchTokenImportAsyncTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(token, "valid_token_value_here_12345")
         self.assertIs(twitch._client_type, ClientType.WEB)
         login_form.report_import_error.assert_called_once()
+
+    async def test_oauth_login_uses_android_browser_flow(self):
+        login_form = SimpleNamespace(ask_auth_token=AsyncMock(return_value=None))
+        twitch = SimpleNamespace(
+            _client_type=ClientType.MOBILE_WEB,
+            gui=SimpleNamespace(login=login_form),
+        )
+        auth = _AuthState(twitch)
+        auth._browser_login = AsyncMock(return_value="android_token")
+
+        self.assertEqual(await auth._oauth_login(), "android_token")
+        self.assertIs(twitch._client_type, ClientType.ANDROID_APP)
+        auth._browser_login.assert_awaited_once_with()
+
+    async def test_browser_login_returns_android_redirect_token(self):
+        tab = SimpleNamespace(url="https://www.twitch.tv/login")
+        browser = SimpleNamespace(
+            main_tab=tab,
+            get=AsyncMock(),
+            test_connection=AsyncMock(side_effect=[True, True]),
+            stop=AsyncMock(),
+        )
+
+        async def redirect(*_args, **_kwargs):
+            tab.url = "https://www.twitch.tv/#access_token=android_token&scope="
+            return browser
+
+        browser.get.side_effect = redirect
+        zendriver = SimpleNamespace(start=AsyncMock(return_value=browser))
+        with patch.dict("sys.modules", {"zendriver": zendriver}):
+            token = await acquire_browser_auth_token(Mock())
+
+        self.assertEqual(token, "android_token")
+        browser.stop.assert_awaited_once_with()
 
     async def test_find_cookie_matches_alternative_domains(self):
         jar = aiohttp.CookieJar()

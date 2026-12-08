@@ -98,14 +98,13 @@ class TUILogin:
         await asyncio.sleep(0)
         return LoginData("", "", "")
 
-    async def ask_auth_token(self) -> str:
-        self.update("Import Twitch auth-token", None)
+    async def ask_auth_token(self) -> str | None:
+        self.update("Twitch browser login", None)
         self._manager.print(
-            "Twitch device login no longer grants Drops access. "
-            "Import a Twitch browser auth-token here, or restart with --import-token."
+            "Opening Twitch in a browser. Complete the login there to continue."
         )
-        await self._manager.coro_unless_closed(asyncio.Event().wait())
-        return ""
+        await asyncio.sleep(0)
+        return None
 
     async def ask_enter_code(self, page_url: URL, user_code: str) -> None:
         url = str(page_url)

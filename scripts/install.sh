@@ -295,7 +295,11 @@ if [ "$os" = "Linux" ]; then
     cat > "$INSTALL_DIR/tdminer" <<EOF
 #!/usr/bin/env sh
 export TDMINER_DATA_DIR="$DATA_DIR"
-exec "$APP_DIR/current/venv/bin/python" "$APP_DIR/current/tdminer.py" cli "\$@"
+case "\${1:-}" in
+  tui|cli) ;;
+  *) set -- cli "\$@" ;;
+esac
+exec "$APP_DIR/current/venv/bin/python" "$APP_DIR/current/tdminer.py" "\$@"
 EOF
     chmod +x "$INSTALL_DIR/tdminer"
     rm -f "$INSTALL_DIR/tdminer-web"

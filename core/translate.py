@@ -249,13 +249,13 @@ default_translation: Translation = {
             "Do you need to login for internet access?"
         ),
         "chrome": {
-            "startup": "Opening Chrome...",
+            "startup": "Opening Twitch browser login...",
             "login_to_complete": (
-                "Complete the login procedure manually by pressing the Login button again."
+                "Complete the login in the browser window."
             ),
             "no_token": "No authorization token could be found.",
             "closed_window": (
-                "The Chrome window was closed before the login procedure could be completed."
+                "The browser window was closed before the login procedure could be completed."
             ),
         },
         "error_code": "Login error code: {error_code}",
