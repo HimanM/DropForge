@@ -896,6 +896,7 @@ class PortableCLIManager(TUIManager):
         status_table.add_row("Watching", Text(f"{watching}{' · priority' if priority_streamer else ''}", style=_C_CYAN if watching != "-" else _C_DIM))
         status_table.add_row("Betting", Text(f"{betting} · {(watched_prediction or {}).get('status', 'idle')}", style=_C_GREEN if betting == "armed" else _C_DIM))
         status_table.add_row("Channel points", Text(f"{watched_points:,}" if watched_points is not None else "-", style=_C_AMBER))
+        status_table.add_row("Campaigns", Text(self.state.campaign_source, style=_C_CYAN))
         status_table.add_row("Websockets", Text(f"{spinner} {websockets} connected", style=_C_GREEN if websockets > 0 else _C_YELLOW))
         status_table.add_row("Mode", Text(self.state.priority_mode, style=_C_AMBER))
         status_table.add_row("Farm unlinked", Text("on" if self.state.farm_unlinked else "off", style=_C_GREEN if self.state.farm_unlinked else _C_DIM))

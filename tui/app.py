@@ -136,6 +136,15 @@ class TwitchDropsTUI(App[None]):
         background: #171717;
     }
 
+    #prediction-actions {
+        dock: bottom;
+        height: 3;
+        padding: 0 1;
+        align-horizontal: right;
+        background: #171717;
+        border-top: solid #383838;
+    }
+
     .section-title {
         color: #ff9b5a;
         text-style: bold;
@@ -506,8 +515,9 @@ class TwitchDropsTUI(App[None]):
                             with Vertical(classes="prediction-field"):
                                 yield Label("Long lead (0=off)")
                                 yield Input(id="prediction-long-lead", type="integer", compact=True)
-                            yield Button("Save settings", id="save-predictions", compact=True)
                     yield DataTable(id="predictions-table")
+                    with Horizontal(id="prediction-actions"):
+                        yield Button("Save prediction settings", id="save-predictions", compact=True)
             with TabPane("Settings", id="settings-tab"):
                 with Vertical(id="settings"):
                     yield Static("", id="settings-text")
@@ -696,7 +706,10 @@ class TwitchDropsTUI(App[None]):
             points = prediction.get("balance") if prediction else None
             watching_text = f"Watching: @{watching.name}{' · priority' if priority else ''}" if watching else "Watching: idle"
             points_text = f"{points:,}" if points is not None else "—"
-            activity.update(f"{watching_text}\nBets: {betting} · Points: {points_text}")
+            activity.update(
+                f"{watching_text}\nBets: {betting} · Points: {points_text}"
+                f"\nCampaigns: {self.state.campaign_source}"
+            )
 
     def refresh_login(self) -> None:
         login = self.state.login

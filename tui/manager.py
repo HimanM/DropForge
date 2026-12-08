@@ -374,6 +374,12 @@ class TUIManager:
         self._app_ready = asyncio.Event()
         self._app: TwitchDropsTUI | None = None
         self._app_task: asyncio.Task[Any] | None = None
+        self.state.campaign_source = {
+            "twitch": "Twitch internal",
+            "third_party": "Catalogue fallback",
+            "unavailable": "Unavailable",
+            "pending": "Discovering",
+        }.get(getattr(twitch, "campaign_source", "twitch"), "Twitch internal")
 
         self.status = TUIStatus(self)
         self.websockets = TUIWebsocketStatus(self)

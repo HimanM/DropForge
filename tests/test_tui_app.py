@@ -3,6 +3,8 @@ from datetime import datetime, timezone
 from types import SimpleNamespace
 from unittest.mock import PropertyMock, patch
 
+from textual.widgets import Button, TabbedContent
+
 from core.constants import PriorityMode, State
 from core.settings import PredictionSettings, default_settings
 from tui.app import TwitchDropsTUI
@@ -157,6 +159,18 @@ class TUIApplicationTests(unittest.IsolatedAsyncioTestCase):
 
         self.assertEqual(set(PredictionSettings.__required_keys__), set(saved[0]))
         self.assertEqual(50, saved[0]["min_users"])
+
+    async def test_prediction_save_button_stays_visible_in_small_terminal(self):
+        app = self.make_app()
+
+        async with app.run_test(size=(60, 18)) as pilot:
+            app.query_one(TabbedContent).active = "predictions-tab"
+            await pilot.pause()
+            button = app.query_one("#save-predictions", Button)
+
+            self.assertTrue(button.display)
+            self.assertLess(button.region.y, app.size.height)
+            self.assertIn("Campaigns: Twitch internal", str(app.query_one("#activity-text").render()))
 
     async def test_login_actions_only_show_for_pending_device_login(self):
         state = TUIState()

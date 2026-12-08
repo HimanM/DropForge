@@ -58,6 +58,11 @@ class PortableCLITests(unittest.TestCase):
 
         self.assertIn("DropForge by HimanM", text)
 
+    def test_dashboard_displays_campaign_source(self):
+        manager = self.make_manager()
+
+        self.assertIn("Twitch internal", manager._rich_dashboard(100, 30))
+
     def test_command_completer_includes_common_commands(self):
         self.assertIn("/channels next", PortableCLIManager.COMMANDS)
         self.assertIn("/filter expired on", PortableCLIManager.COMMANDS)
