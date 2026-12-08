@@ -4,6 +4,7 @@ import asyncio
 import logging
 from dataclasses import dataclass
 from datetime import datetime, timezone
+from time import monotonic
 from typing import Any, TYPE_CHECKING
 
 from yarl import URL
@@ -533,6 +534,14 @@ class TUIManager:
         append_log_later = getattr(self._app, "append_log_later", None)
         if append_log_later is not None:
             append_log_later(line)
+        if message.startswith("Claimed channel points bonus") or (
+            message.startswith("Earned ") and " channel points" in message
+        ):
+            self.state.point_notice = message
+            self.state.point_notice_until = monotonic() + 3
+            notice = getattr(self._app, "show_point_notice_later", None)
+            if notice is not None:
+                notice(message)
 
     def selected_channel_id(self) -> str | None:
         if self._app is None or not self._app.is_running or not self._app.is_mounted:
@@ -565,6 +574,7 @@ class TUIManager:
 
     def update_predictions(self, predictions: list[dict[str, Any]]) -> None:
         self.state.predictions = predictions
+        self.refresh_status()
         refresh = getattr(self._app, "refresh_predictions_later", None)
         if refresh is not None:
             refresh()

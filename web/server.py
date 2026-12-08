@@ -257,6 +257,21 @@ def create_app(auth_path: Path, static_path: Path, *, auto_start: bool = True) -
             return _json_error("Twitch token validation failed. The saved session was not changed.", 502)
         return web.json_response({"ok": True, **result})
 
+    async def import_twitch_redirect(request: web.Request) -> web.Response:
+        session = await _session(request, csrf=True)
+        if isinstance(session, web.Response):
+            return session
+        redirect_url = (await _body(request)).get("redirect_url")
+        if not isinstance(redirect_url, str):
+            return _json_error("The final Twitch address is required.", 400)
+        try:
+            result = await request.app["controller"].import_twitch_redirect(redirect_url)
+        except ValueError as exc:
+            return _json_error(str(exc), 400)
+        except Exception:
+            return _json_error("Twitch login validation failed. The saved session was not changed.", 502)
+        return web.json_response({"ok": True, **result})
+
     async def device_login(request: web.Request) -> web.Response:
         session = await _session(request, csrf=True)
         if isinstance(session, web.Response):
@@ -405,6 +420,7 @@ def create_app(auth_path: Path, static_path: Path, *, auto_start: bool = True) -
     app.router.add_post("/api/miner/start", miner_start)
     app.router.add_post("/api/miner/stop", miner_stop)
     app.router.add_post("/api/twitch/import-token", import_twitch_token)
+    app.router.add_post("/api/twitch/android-login", import_twitch_redirect)
     app.router.add_post("/api/twitch/device-login", device_login)
     app.router.add_post("/api/miner/{action}", miner_action)
     app.router.add_post("/api/channels/select", select_channel)

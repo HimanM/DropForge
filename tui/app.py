@@ -4,6 +4,7 @@ import webbrowser
 from collections import abc
 from typing import Any, TypeVar
 
+from textual import events
 from textual.app import App, ComposeResult, ScreenStackError
 from textual.containers import Horizontal, Vertical
 from textual.css.query import NoMatches
@@ -32,10 +33,49 @@ class TwitchDropsTUI(App[None]):
         ("Ending soonest", "Ending soonest"),
         ("Low availability first", "Low availability first"),
     )
+    PREDICTION_TOGGLE_LABELS = {
+        "#idle-streamer-watch": "Idle streamer watch",
+        "#prediction-auto-bet": "Auto bet",
+        "#prediction-dry-run": "Dry run",
+    }
 
     CSS = """
     Screen {
         layout: vertical;
+        background: #101010;
+        color: #f2eee9;
+    }
+
+    Header,
+    Footer {
+        background: #181818;
+        color: #d8d3ce;
+    }
+
+    TabbedContent {
+        background: #101010;
+    }
+
+    Tabs {
+        background: #181818;
+    }
+
+    Tab {
+        color: #a7a29d;
+    }
+
+    Tab.-active {
+        color: #ff9b5a;
+        text-style: bold;
+    }
+
+    Tabs .underline--bar {
+        background: #e87532;
+    }
+
+    Tabs:focus .-active {
+        color: #101010;
+        background: #ff9b5a;
     }
 
     #dashboard {
@@ -51,7 +91,8 @@ class TwitchDropsTUI(App[None]):
     }
 
     .panel {
-        border: round $accent;
+        border: round #383838;
+        background: #171717;
         padding: 1;
         margin: 0 1 1 0;
         min-width: 24;
@@ -70,7 +111,8 @@ class TwitchDropsTUI(App[None]):
     }
 
     .compact-panel {
-        border: round $surface;
+        border: round #383838;
+        background: #171717;
         padding: 0 1;
         margin: 0 1 1 0;
         min-width: 22;
@@ -80,6 +122,99 @@ class TwitchDropsTUI(App[None]):
     .action-row {
         height: auto;
         margin-bottom: 1;
+    }
+
+    #predictions {
+        overflow-y: auto;
+    }
+
+    #prediction-config {
+        height: auto;
+        padding: 0 1;
+        margin-bottom: 1;
+        border: round #383838;
+        background: #171717;
+    }
+
+    .section-title {
+        color: #ff9b5a;
+        text-style: bold;
+        margin-top: 1;
+    }
+
+    .prediction-row {
+        height: auto;
+        margin-bottom: 1;
+    }
+
+    .prediction-field {
+        width: 1fr;
+        height: auto;
+        margin-right: 1;
+    }
+
+    .prediction-field Label {
+        color: #b8b2ac;
+        height: 1;
+    }
+
+    .prediction-field Input,
+    .prediction-field Select {
+        margin-bottom: 0;
+    }
+
+    .prediction-field Input,
+    .prediction-field SelectCurrent {
+        background: #242424;
+        border: none;
+        height: 1;
+        padding: 0 1;
+    }
+
+    .prediction-field Select {
+        height: 1;
+    }
+
+    .prediction-field Input:focus,
+    .prediction-field Select:focus > SelectCurrent {
+        background: #3a261b;
+    }
+
+    Screen.compact .prediction-row.timing-row {
+        layout: grid;
+        grid-size: 2;
+        grid-gutter: 0 1;
+    }
+
+    Screen.narrow .prediction-row,
+    Screen.narrow #prediction-toggles {
+        layout: vertical;
+    }
+
+    Screen.narrow #prediction-toggles,
+    Screen.narrow #prediction-risk-field,
+    Screen.narrow .prediction-field,
+    Screen.narrow #save-predictions {
+        width: 1fr;
+    }
+
+    Screen.narrow .prediction-field {
+        margin-right: 0;
+        margin-bottom: 1;
+    }
+
+    #prediction-toggles {
+        width: 3fr;
+        height: auto;
+    }
+
+    #prediction-toggles Checkbox {
+        width: auto;
+    }
+
+    #prediction-risk-field {
+        width: 1fr;
+        min-width: 20;
     }
 
     #filter-label {
@@ -124,6 +259,86 @@ class TwitchDropsTUI(App[None]):
         min-width: 7;
         width: auto;
         padding: 0 1;
+    }
+
+    Button:focus {
+        border: tall #e87532;
+    }
+
+    #save-predictions {
+        color: #101010;
+        background: #e87532;
+        border: none;
+        height: 1;
+        text-style: bold;
+        min-width: 18;
+        margin-top: 1;
+    }
+
+    Input,
+    SelectCurrent {
+        background: #202020;
+        color: #f2eee9;
+        border: tall #454545;
+    }
+
+    Input:focus,
+    Select:focus > SelectCurrent {
+        border: tall #e87532;
+        background: #28221e;
+    }
+
+    Checkbox {
+        color: #d8d3ce;
+        margin-right: 2;
+    }
+
+    Checkbox > .toggle--button {
+        color: #77716c;
+        background: #202020;
+    }
+
+    Checkbox.-on > .toggle--button {
+        color: #ff9b5a;
+        background: #202020;
+        text-style: bold;
+    }
+
+    Checkbox:focus > .toggle--label {
+        color: #101010;
+        background: #ff9b5a;
+        text-style: bold;
+    }
+
+    Checkbox:ansi.-on > .toggle--button {
+        color: ansi_yellow;
+        text-style: bold not dim;
+    }
+
+    DataTable {
+        background: #141414;
+        color: #e6e1dc;
+    }
+
+    DataTable > .datatable--header,
+    DataTable:ansi > .datatable--header {
+        background: #292929;
+        color: #c9c3bd;
+        text-style: bold;
+    }
+
+    DataTable > .datatable--even-row {
+        background: #141414;
+    }
+
+    DataTable:focus > .datatable--cursor {
+        background: #3a261b;
+        color: #ffffff;
+        text-style: bold;
+    }
+
+    ProgressBar > .bar--bar {
+        color: #e87532;
     }
 
     Select {
@@ -213,6 +428,7 @@ class TwitchDropsTUI(App[None]):
                         with Vertical(classes="panel grow"):
                             yield Label("Status")
                             yield Static("", id="status-text")
+                            yield Static("", id="activity-text")
                             yield Label("Login")
                             yield Static("", id="login-text")
                             yield Static("", id="login-url")
@@ -242,28 +458,55 @@ class TwitchDropsTUI(App[None]):
                 yield DataTable(id="channels-table")
             with TabPane("Predictions", id="predictions-tab"):
                 with Vertical(id="predictions"):
-                    with Horizontal(classes="filter-strip"):
-                        yield Checkbox("watch streamers while idle", id="idle-streamer-watch", compact=True)
-                        yield Checkbox("automatic betting", id="prediction-auto-bet", compact=True)
-                        yield Checkbox("dry run", id="prediction-dry-run", compact=True)
-                        yield Select(
-                            [("Conservative", 0), ("Balanced", 1), ("Adventurous", 2)],
-                            value=0, allow_blank=False, id="prediction-risk",
-                        )
-                    with Horizontal(classes="filter-strip"):
-                        yield Input(placeholder="min bet (-1 auto)", id="prediction-min-stake", type="integer")
-                        yield Input(placeholder="max bet", id="prediction-max-stake", type="integer")
-                        yield Input(placeholder="reserve", id="prediction-reserve", type="integer")
-                        yield Input(placeholder="min users", id="prediction-min-users", type="integer")
-                        yield Input(placeholder="min pool", id="prediction-min-pool", type="integer")
-                    with Horizontal(classes="filter-strip"):
-                        yield Input(placeholder="edge %", id="prediction-edge", type="number")
-                        yield Input(placeholder="short window sec", id="prediction-short-window", type="integer")
-                        yield Input(placeholder="lead sec", id="prediction-short-lead", type="integer")
-                    with Horizontal(classes="filter-strip"):
-                        yield Input(placeholder="long delay sec", id="prediction-long-delay", type="integer")
-                        yield Input(placeholder="long remaining sec (0 off)", id="prediction-long-lead", type="integer")
-                        yield Button("save prediction settings", id="save-predictions", compact=True, flat=True)
+                    with Vertical(id="prediction-config"):
+                        yield Label("Automation", classes="section-title")
+                        with Horizontal(classes="prediction-row"):
+                            with Horizontal(id="prediction-toggles"):
+                                yield Checkbox("Watch streamers while idle", id="idle-streamer-watch", compact=True)
+                                yield Checkbox("Automatic betting", id="prediction-auto-bet", compact=True)
+                                yield Checkbox("Dry run", id="prediction-dry-run", compact=True)
+                            with Vertical(classes="prediction-field", id="prediction-risk-field"):
+                                yield Label("Risk profile")
+                                yield Select(
+                                    [("Conservative", 0), ("Balanced", 1), ("Adventurous", 2)],
+                                    value=0, allow_blank=False, id="prediction-risk", compact=True,
+                                )
+                        yield Label("Stake limits and market checks", classes="section-title")
+                        with Horizontal(classes="prediction-row"):
+                            with Vertical(classes="prediction-field"):
+                                yield Label("Minimum bet (-1 auto)")
+                                yield Input(id="prediction-min-stake", type="integer", compact=True)
+                            with Vertical(classes="prediction-field"):
+                                yield Label("Maximum bet")
+                                yield Input(id="prediction-max-stake", type="integer", compact=True)
+                            with Vertical(classes="prediction-field"):
+                                yield Label("Points reserve")
+                                yield Input(id="prediction-reserve", type="integer", compact=True)
+                        with Horizontal(classes="prediction-row"):
+                            with Vertical(classes="prediction-field"):
+                                yield Label("Minimum users")
+                                yield Input(id="prediction-min-users", type="integer", compact=True)
+                            with Vertical(classes="prediction-field"):
+                                yield Label("Minimum pool")
+                                yield Input(id="prediction-min-pool", type="integer", compact=True)
+                            with Vertical(classes="prediction-field"):
+                                yield Label("Required edge %")
+                                yield Input(id="prediction-edge", type="number", compact=True)
+                        yield Label("Bet timing", classes="section-title")
+                        with Horizontal(classes="prediction-row timing-row"):
+                            with Vertical(classes="prediction-field"):
+                                yield Label("Short limit (sec)")
+                                yield Input(id="prediction-short-window", type="integer", compact=True)
+                            with Vertical(classes="prediction-field"):
+                                yield Label("Short lead (sec)")
+                                yield Input(id="prediction-short-lead", type="integer", compact=True)
+                            with Vertical(classes="prediction-field"):
+                                yield Label("Long wait (sec)")
+                                yield Input(id="prediction-long-delay", type="integer", compact=True)
+                            with Vertical(classes="prediction-field"):
+                                yield Label("Long lead (0=off)")
+                                yield Input(id="prediction-long-lead", type="integer", compact=True)
+                            yield Button("Save settings", id="save-predictions", compact=True)
                     yield DataTable(id="predictions-table")
             with TabPane("Settings", id="settings-tab"):
                 with Vertical(id="settings"):
@@ -334,11 +577,19 @@ class TwitchDropsTUI(App[None]):
     def on_mount(self) -> None:
         self.title = "DropForge"
         self.sub_title = "Twitch drops miner"
+        self._set_responsive_classes(self.size.width)
         self._setup_tables()
         self._ready_for_refresh = True
         self.refresh_all()
         self.refresh(layout=True)
         self.call_after_refresh(self._on_ready)
+
+    def on_resize(self, event: events.Resize) -> None:
+        self._set_responsive_classes(event.size.width)
+
+    def _set_responsive_classes(self, width: int) -> None:
+        self.screen.set_class(width < 70, "narrow")
+        self.screen.set_class(70 <= width < 100, "compact")
 
     def on_unmount(self) -> None:
         self._ready_for_refresh = False
@@ -346,11 +597,11 @@ class TwitchDropsTUI(App[None]):
 
     def _setup_tables(self) -> None:
         campaigns = self.query_one("#campaigns-table", DataTable)
-        campaigns.zebra_stripes = True
+        campaigns.zebra_stripes = False
         campaigns.add_columns("Game", "Campaign", "Status", "Linked", "Progress", "Allowed", "Drops")
 
         channels = self.query_one("#channels-table", DataTable)
-        channels.zebra_stripes = True
+        channels.zebra_stripes = False
         channels.cursor_type = "row"
         channels.add_columns("Channel", "Status", "Game", "Drops", "Viewers", "ACL")
 
@@ -367,7 +618,7 @@ class TwitchDropsTUI(App[None]):
         streamers.add_columns("#", "Channel")
 
         predictions = self.query_one("#predictions-table", DataTable)
-        predictions.zebra_stripes = True
+        predictions.zebra_stripes = False
         predictions.add_columns("Channel", "Status", "Balance", "Bet / plan", "Pool", "Users", "Decision")
 
     def _refresh_later(self, callback: abc.Callable[[], None]) -> None:
@@ -415,6 +666,10 @@ class TwitchDropsTUI(App[None]):
         if self.is_running and self._ready_for_refresh:
             self.call_next(lambda: self.append_log(line))
 
+    def show_point_notice_later(self, message: str) -> None:
+        if self.is_running and self._ready_for_refresh:
+            self.call_next(lambda: self.notify(message, title="Channel points", timeout=3))
+
     def append_log(self, line: str) -> None:
         dashboard_log = self._widget("#dashboard-log", Log)
         full_log = self._widget("#full-log", Log)
@@ -431,6 +686,17 @@ class TwitchDropsTUI(App[None]):
         status = self._widget("#status-text", Static)
         if status is not None:
             status.update(f"{self.state.status}\nMode: {self.state.icon_state}")
+        activity = self._widget("#activity-text", Static)
+        if activity is not None:
+            watching = next((channel for channel in self.state.channels.values() if channel.watching), None)
+            priority = bool(watching and watching.name.lower() in {name.lower() for name in self.state.streamers})
+            prediction = next((item for item in self.state.predictions if watching and str(item.get("channel", "")).lower() == watching.name.lower()), None)
+            settings = self.state.prediction_settings
+            betting = "OFF" if not settings.get("auto_bet") else "DRY RUN" if settings.get("dry_run", True) else "ARMED"
+            points = prediction.get("balance") if prediction else None
+            watching_text = f"Watching: @{watching.name}{' · priority' if priority else ''}" if watching else "Watching: idle"
+            points_text = f"{points:,}" if points is not None else "—"
+            activity.update(f"{watching_text}\nBets: {betting} · Points: {points_text}")
 
     def refresh_login(self) -> None:
         login = self.state.login
@@ -622,8 +888,11 @@ class TwitchDropsTUI(App[None]):
 
     def _set_checkbox(self, selector: str, value: bool) -> None:
         checkbox = self._widget(selector, Checkbox)
-        if checkbox is not None and checkbox.value != value:
-            checkbox.value = value
+        if checkbox is not None:
+            if selector in self.PREDICTION_TOGGLE_LABELS:
+                checkbox.label = f"{'ON' if value else 'OFF'} - {self.PREDICTION_TOGGLE_LABELS[selector]}"
+            if checkbox.value != value:
+                checkbox.value = value
 
     def selected_channel_id(self) -> str | None:
         table = self._widget("#channels-table", DataTable)
@@ -741,6 +1010,11 @@ class TwitchDropsTUI(App[None]):
                 self._on_set_priority_mode(mode_name)
 
     def on_checkbox_changed(self, event: Checkbox.Changed) -> None:
+        selector = f"#{event.checkbox.id}"
+        if selector in self.PREDICTION_TOGGLE_LABELS:
+            event.checkbox.label = (
+                f"{'ON' if event.value else 'OFF'} - {self.PREDICTION_TOGGLE_LABELS[selector]}"
+            )
         if self._syncing_settings:
             return
         checkbox_id = event.checkbox.id

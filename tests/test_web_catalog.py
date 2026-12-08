@@ -69,6 +69,17 @@ class WebCatalogTests(unittest.IsolatedAsyncioTestCase):
             30,
         )
         self.assertTrue(converted["game"]["boxArtURL"].startswith("https://"))
+        self.assertEqual(client.campaign_source, "third_party")
+
+    async def test_native_campaign_list_is_authoritative_even_when_empty(self):
+        client = WebTwitch(SimpleNamespace(), gui_factory=lambda _: SimpleNamespace())
+        client._fetch_catalog = AsyncMock(side_effect=AssertionError("fallback not expected"))
+        native = {"data": {"currentUser": {"dropCampaigns": []}}}
+
+        with patch("network.twitch.Twitch.gql_request", new=AsyncMock(return_value=native)):
+            self.assertEqual(await client.gql_request(GQL_QUERIES["Campaigns"]), native)
+
+        self.assertEqual(client.campaign_source, "twitch")
 
     def test_catalog_merge_keeps_twitch_inventory_values(self):
         client = WebTwitch(SimpleNamespace(), gui_factory=lambda _: SimpleNamespace())

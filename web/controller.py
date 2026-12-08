@@ -13,7 +13,11 @@ from core.exceptions import CaptchaRequired, GQLException, LoginException
 from core.settings import Settings
 from core.translate import _
 from core.utils import ExponentialBackoff, lock_file
-from network.twitch import import_auth_token
+from network.twitch import (
+    TWITCH_BROWSER_LOGIN_URL,
+    auth_token_from_browser_redirect,
+    import_auth_token,
+)
 from web.auth import AuthStore
 from web.catalog import WebTwitch
 from web.discord import DiscordNotifier
@@ -95,6 +99,10 @@ class MinerController:
         finally:
             if was_running:
                 await self.start()
+
+    async def import_twitch_redirect(self, redirect_url: str) -> dict[str, Any]:
+        token = auth_token_from_browser_redirect(redirect_url)
+        return await self.import_twitch_token(token)
 
     @property
     def login_method(self) -> str:
@@ -233,6 +241,7 @@ class MinerController:
         return {
             **state,
             "login_method": self.login_method,
+            "android_login_url": TWITCH_BROWSER_LOGIN_URL,
             "auth_alert": self.notifier.auth_alert() if self.notifier is not None else {},
             "miner": {
                 "running": self.running,

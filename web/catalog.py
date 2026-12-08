@@ -30,6 +30,7 @@ class WebTwitch(Twitch):
     def __init__(self, *args, browser_free=False, store=None, **kwargs):
         super().__init__(*args, **kwargs)
         self._catalog_campaigns: dict[str, JsonType] = {}
+        self.campaign_source = "pending"
         self.pending_claims = PendingClaims(store) if store is not None else None
         if browser_free:
             self._auth_state = WebDeviceAuth(self)
@@ -327,7 +328,8 @@ class WebTwitch(Twitch):
                 campaigns = ((response.get("data") or {}).get("currentUser") or {}).get(
                     "dropCampaigns"
                 )
-                if campaigns:
+                if isinstance(campaigns, list):
+                    self.campaign_source = "twitch"
                     return response
             except GQLException as exc:
                 if (
@@ -339,9 +341,11 @@ class WebTwitch(Twitch):
 
         self._catalog_campaigns = await self._fetch_catalog()
         if not self._catalog_campaigns:
+            self.campaign_source = "unavailable"
             if original_error is not None:
                 raise original_error
             return response
+        self.campaign_source = "third_party"
         self.print(
             f"Loaded {len(self._catalog_campaigns)} campaigns from the public catalogue; "
             "Twitch inventory remains authoritative for account progress."
