@@ -14,6 +14,7 @@ class StreamerPriorityTests(unittest.IsolatedAsyncioTestCase):
         client = Twitch.__new__(Twitch)
         client.settings = SimpleNamespace(streamers=["example_streamer", "second"])
         client.wanted_games = ["priority-game", "other-game"]
+        client.badge_farming = False
         client.watching_channel = SimpleNamespace(get_with_default=lambda default: default)
         return client
 

@@ -81,6 +81,7 @@ export type Settings = {
 
 export type PredictionSettings = {
   auto_bet: boolean
+  always_bet_underdog: boolean
   dry_run: boolean
   risk_level: number
   min_stake: number
@@ -115,11 +116,15 @@ export type Prediction = {
   suggested_outcome_title: string
   suggested_stake: number
   suggested_edge: number
+  suggested_fallback: boolean
   closes_at: string
   scheduled_at: string
   decision: string
   last_error: string
   circuit_until: string
+  request_ip: string
+  request_location: string
+  betting_availability: "AVAILABLE" | "RESTRICTED" | "CONDITIONAL" | "UNKNOWN"
   updated_at: string
 }
 

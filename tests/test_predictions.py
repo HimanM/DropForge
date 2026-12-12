@@ -8,7 +8,7 @@ from unittest.mock import AsyncMock, Mock
 from core.settings import default_settings, validate_prediction_settings
 from models.prediction import PredictionOutcome, conservative_underdog
 from models.prediction import PredictionState
-from network.predictions import PredictionEngine
+from network.predictions import PredictionEngine, prediction_region_status
 from core.utils import timestamp
 
 
@@ -55,6 +55,37 @@ class PredictionDecisionTests(unittest.TestCase):
         self.assertFalse(decisions[1].outcome_id)
         self.assertEqual(decisions[2].outcome_id, "win")
         self.assertGreaterEqual(decisions[2].amount, 10)
+
+    def test_underdog_fallback_uses_small_risk_sized_stake(self) -> None:
+        self.settings.update(
+            always_bet_underdog=True,
+            reserve=50_000,
+            max_stake=10_000,
+            risk_level=0,
+        )
+        outcomes = [
+            PredictionOutcome("underdog", "Underdog", points=4_900, users=49),
+            PredictionOutcome("favorite", "Favorite", points=5_100, users=51),
+        ]
+
+        decision = conservative_underdog(outcomes, 100_000, self.settings)
+
+        self.assertEqual(decision.outcome_id, "underdog")
+        self.assertEqual(decision.amount, 100)
+        self.assertIn("fallback", decision.reason.lower())
+
+    def test_underdog_fallback_keeps_liquidity_gate(self) -> None:
+        self.settings.update(always_bet_underdog=True, min_users=1_000)
+        decision = conservative_underdog(self.outcomes, 10_000, self.settings)
+        self.assertFalse(decision.outcome_id)
+        self.assertIn("participants", decision.reason)
+
+    def test_prediction_region_status_matches_twitch_restrictions(self) -> None:
+        self.assertEqual(prediction_region_status("SG"), "RESTRICTED")
+        self.assertEqual(prediction_region_status("CA", "QC"), "RESTRICTED")
+        self.assertEqual(prediction_region_status("AU"), "CONDITIONAL")
+        self.assertEqual(prediction_region_status("LK"), "AVAILABLE")
+        self.assertEqual(prediction_region_status(""), "UNKNOWN")
 
     def test_validation_rejects_inverted_limits(self) -> None:
         self.settings.update(min_stake=1_001, max_stake=1_000)

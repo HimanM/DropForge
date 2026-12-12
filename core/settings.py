@@ -36,6 +36,7 @@ class SettingsFile(TypedDict):
 
 class PredictionSettings(TypedDict):
     auto_bet: bool
+    always_bet_underdog: bool
     dry_run: bool
     risk_level: int
     min_stake: int
@@ -56,10 +57,10 @@ def validate_prediction_settings(value: Any) -> PredictionSettings:
     expected = set(PredictionSettings.__required_keys__)
     if set(value) != expected:
         raise ValueError("predictions contains unsupported or missing settings.")
-    for key in ("auto_bet", "dry_run"):
+    for key in ("auto_bet", "always_bet_underdog", "dry_run"):
         if not isinstance(value[key], bool):
             raise ValueError(f"predictions.{key} must be true or false.")
-    for key in expected - {"auto_bet", "dry_run", "edge_percent"}:
+    for key in expected - {"auto_bet", "always_bet_underdog", "dry_run", "edge_percent"}:
         if not isinstance(value[key], int) or isinstance(value[key], bool):
             raise ValueError(f"predictions.{key} must be an integer.")
     if value["min_stake"] != -1 and not 10 <= value["min_stake"] <= 250_000:
@@ -105,6 +106,7 @@ default_settings: SettingsFile = {
     "priority_mode": PriorityMode.PRIORITY_ONLY,
     "predictions": {
         "auto_bet": False,
+        "always_bet_underdog": False,
         "dry_run": True,
         "risk_level": 0,
         "min_stake": -1,
