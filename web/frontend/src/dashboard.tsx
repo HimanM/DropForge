@@ -654,12 +654,10 @@ const RISK_LEVELS = [
 
 function PredictionRoute({ prediction }: { prediction: Prediction }) {
   const status = prediction.betting_availability || "UNKNOWN"
+  if (!prediction.request_location && !prediction.request_ip && status === "UNKNOWN") return null
   const message = status === "AVAILABLE" ? "Point bets expected available" : status === "RESTRICTED" ? "Point bets unavailable" : status === "CONDITIONAL" ? "Availability depends on stream category" : "Availability not verified"
   const tone = status === "AVAILABLE" ? "text-emerald-700 dark:text-emerald-400" : status === "RESTRICTED" ? "text-destructive" : status === "CONDITIONAL" ? "text-amber-700 dark:text-amber-300" : "text-muted-foreground"
-  return <div className="flex flex-wrap items-center justify-between gap-x-6 gap-y-2 rounded-xl bg-muted/60 px-4 py-3 text-sm">
-    <div className="min-w-0"><span className="text-muted-foreground">Twitch request route</span><p className="truncate font-medium">{prediction.request_location || "Unknown location"}{prediction.request_ip && <span className="ml-2 font-mono text-xs font-normal text-muted-foreground">{prediction.request_ip}</span>}</p></div>
-    <p className={cn("font-medium", tone)}>{message}</p>
-  </div>
+  return <p className="text-xs text-muted-foreground">Twitch route: <span className="font-medium text-foreground">{prediction.request_location || prediction.request_ip}</span>{prediction.request_location && prediction.request_ip && <span className="ml-1 font-mono">({prediction.request_ip})</span>}<span className="mx-2">·</span><span className={cn("font-medium", tone)}>{message}</span></p>
 }
 
 function PredictionRisk({ value, onChange }: { value: number; onChange: (value: number) => void }) {
