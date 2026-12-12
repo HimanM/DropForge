@@ -733,7 +733,10 @@ class TwitchTokenImportAsyncTests(unittest.IsolatedAsyncioTestCase):
                         "currentUser": {
                             "inventory": {
                                 "dropCampaignsInProgress": [{"id": "ongoing_1"}],
-                                "gameEventDrops": [],
+                                "gameEventDrops": [
+                                    {"id": "benefit_1", "lastAwardedAt": "2026-08-11T18:23:34.21+00:00"},
+                                    {"id": "benefit_2", "lastAwardedAt": None},
+                                ],
                             }
                         }
                     }

@@ -103,8 +103,19 @@ def json_minify(data: JsonType | list[JsonType]) -> str:
 
 
 def timestamp(string: str) -> datetime:
-    value = re.sub(r"(\.\d{6})\d+(?=Z|[+-]\d{2}:\d{2}|$)", r"\1", string)
-    value = f"{value[:-1]}+00:00" if value.endswith("Z") else value
+    value = string.strip()
+    if value.endswith(("Z", "z")):
+        value = f"{value[:-1]}+00:00"
+    value = re.sub(
+        r"((?:T|\s)\d{2}:\d{2}(?::\d{2}(?:\.\d+)?)?[+-]\d{2})(\d{2})$",
+        r"\1:\2",
+        value,
+    )
+    value = re.sub(
+        r"\.(\d+)(?=[+-]\d{2}:\d{2}|$)",
+        lambda match: f".{match.group(1)[:6].ljust(6, '0')}",
+        value,
+    )
     parsed = datetime.fromisoformat(value)
     return parsed if parsed.tzinfo is not None else parsed.replace(tzinfo=timezone.utc)
 

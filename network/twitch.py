@@ -1976,7 +1976,12 @@ class Twitch:
         claimed_benefits: dict[str, datetime] = {
             b["id"]: timestamp(b["lastAwardedAt"])
             for b in game_event_drops
-            if isinstance(b, dict) and "id" in b and "lastAwardedAt" in b
+            if (
+                isinstance(b, dict)
+                and b.get("id")
+                and isinstance(b.get("lastAwardedAt"), str)
+                and b["lastAwardedAt"].strip()
+            )
         }
         inventory_data: dict[str, JsonType] = {
             c["id"]: c for c in ongoing_campaigns if isinstance(c, dict) and "id" in c

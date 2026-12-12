@@ -120,6 +120,21 @@ class PredictionDecisionTests(unittest.TestCase):
         self.assertEqual(value.tzinfo, timezone.utc)
         self.assertEqual(value.microsecond, 804266)
 
+    def test_twitch_variable_fractional_timestamps_are_parsed(self) -> None:
+        cases = [
+            ("2026-08-11T18:23:34.21+00:00", 210000),
+            ("2026-08-11T18:23:34.2Z", 200000),
+            ("2026-08-11T18:23:34.1234+00:00", 123400),
+            ("2026-08-11T18:23:34.12345Z", 123450),
+            ("2026-08-11T18:23:34.21+0000", 210000),
+            ("2026-08-11T18:23:34.21", 210000),
+        ]
+        for raw, expected_us in cases:
+            with self.subTest(raw=raw):
+                value = timestamp(raw)
+                self.assertEqual(value.tzinfo, timezone.utc)
+                self.assertEqual(value.microsecond, expected_us)
+
     def test_active_event_publishes_a_live_plan_before_close(self) -> None:
         twitch = SimpleNamespace(
             settings=SimpleNamespace(streamers=["caster"], predictions=self.settings),
