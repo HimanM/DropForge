@@ -8,6 +8,7 @@ from typing import Any
 TWITCH_MIN_STAKE = 10
 TWITCH_MAX_STAKE = 250_000
 RISK_FRACTIONS = (0.25, 0.5, 1.0)
+FALLBACK_STAKE_FRACTIONS = (0.01, 0.025, 0.05)
 RISK_LABELS = ("Conservative", "Balanced", "Adventurous")
 
 
@@ -41,11 +42,15 @@ class PredictionState:
     suggested_outcome_title: str = ""
     suggested_stake: int = 0
     suggested_edge: float = 0.0
+    suggested_fallback: bool = False
     closes_at: str = ""
     scheduled_at: str = ""
     decision: str = "Waiting for an open prediction."
     last_error: str = ""
     circuit_until: str = ""
+    request_ip: str = ""
+    request_location: str = ""
+    betting_availability: str = "UNKNOWN"
     updated_at: str = ""
 
     def as_dict(self) -> dict[str, Any]:
@@ -58,6 +63,7 @@ class PredictionDecision:
     outcome_title: str = ""
     amount: int = 0
     edge: float = 0.0
+    fallback: bool = False
     reason: str = ""
 
 
@@ -87,7 +93,7 @@ def conservative_underdog(
 
     equal_share = 1 / len(outcomes)
     required_edge = float(settings["edge_percent"]) / 100
-    candidates: list[tuple[float, float, PredictionOutcome]] = []
+    underdogs: list[tuple[float, float, PredictionOutcome]] = []
     for outcome in outcomes:
         if outcome.points <= 0:
             continue
@@ -96,21 +102,33 @@ def conservative_underdog(
             continue
         probability_floor = _wilson_lower(outcome.users, total_users)
         edge = probability_floor - market_share
-        if edge >= required_edge:
-            candidates.append((edge, market_share, outcome))
+        underdogs.append((edge, market_share, outcome))
+    candidates = [candidate for candidate in underdogs if candidate[0] >= required_edge]
     if not candidates:
-        return PredictionDecision(reason="No underdog has enough conservative edge.")
+        if not settings.get("always_bet_underdog") or not underdogs:
+            return PredictionDecision(reason="No underdog has enough conservative edge.")
+        candidates = underdogs
 
     edge, market_share, outcome = max(candidates, key=lambda item: item[0])
     available = max(0, balance - int(settings["reserve"]))
     minimum = TWITCH_MIN_STAKE if int(settings["min_stake"]) == -1 else int(settings["min_stake"])
     if available < minimum:
         return PredictionDecision(reason="The configured balance reserve leaves no stake available.")
-    fractional_kelly = RISK_FRACTIONS[int(settings["risk_level"])] * edge / (1 - market_share)
-    amount = int(available * fractional_kelly)
+    forced = edge < required_edge
+    if forced:
+        amount = int(
+            min(available, int(settings["max_stake"]))
+            * FALLBACK_STAKE_FRACTIONS[int(settings["risk_level"])]
+        )
+    else:
+        fractional_kelly = RISK_FRACTIONS[int(settings["risk_level"])] * edge / (1 - market_share)
+        amount = int(available * fractional_kelly)
     if amount < minimum:
         return PredictionDecision(
-            reason=f"The conservative stake is below the configured {minimum:,}-point minimum."
+            reason=(
+                f"The {'fallback' if forced else 'conservative'} stake is below the configured "
+                f"{minimum:,}-point minimum."
+            )
         )
     amount = min(amount, int(settings["max_stake"]), TWITCH_MAX_STAKE, available)
     if amount < TWITCH_MIN_STAKE:
@@ -120,5 +138,10 @@ def conservative_underdog(
         outcome_title=outcome.title,
         amount=amount,
         edge=edge,
-        reason=f"{edge:.1%} conservative edge on {outcome.title}.",
+        fallback=forced,
+        reason=(
+            f"Underdog fallback on {outcome.title}; conservative edge is {edge:.1%}."
+            if forced
+            else f"{edge:.1%} conservative edge on {outcome.title}."
+        ),
     )

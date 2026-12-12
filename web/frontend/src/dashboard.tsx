@@ -73,7 +73,7 @@ type NotificationChange = <K extends keyof NotificationDraft>(key: K, value: Not
 
 const PRIORITY_ONLY = "Priority list only"
 const DEFAULT_PREDICTIONS: PredictionSettings = {
-  auto_bet: false, dry_run: true, risk_level: 0, min_stake: -1, max_stake: 1000, reserve: 1000,
+  auto_bet: false, always_bet_underdog: false, dry_run: true, risk_level: 0, min_stake: -1, max_stake: 1000, reserve: 1000,
   min_users: 25, min_pool: 2000, edge_percent: 5, short_window_seconds: 300,
   short_lead_seconds: 2, long_delay_seconds: 90, long_lead_seconds: 0,
 }
@@ -609,10 +609,12 @@ function GamePicker({ title, available, selected, onAdd }: { title: string; avai
 
 function Predictions({ predictions, draft, dirty, busy, onChange, onSave }: { predictions: Prediction[]; draft: Partial<Settings>; dirty: boolean; busy: string; onChange: SettingsChange; onSave: (reload: boolean) => void }) {
   const settings = draft.predictions || DEFAULT_PREDICTIONS
+  const request = predictions[0]
   const change = <K extends keyof PredictionSettings>(key: K, value: PredictionSettings[K]) => onChange("predictions", { ...settings, [key]: value })
-  return <PageFrame title="Predictions" description="Monitor priority streamers and optionally place conservative underdog predictions." actions={<SaveActions dirty={dirty} busy={busy} onSave={onSave} />}>
+  return <PageFrame title="Predictions" description="Monitor priority streamers and optionally place risk-sized underdog predictions." actions={<SaveActions dirty={dirty} busy={busy} onSave={onSave} />}>
     <div className="space-y-5">
       <div className="space-y-4">
+        {request && <PredictionRoute prediction={request} />}
         {predictions.length === 0 ? <div className="rounded-2xl border border-dashed border-border p-12 text-center"><ChartLineUpIcon className="mx-auto size-8 text-muted-foreground" /><p className="mt-4 font-medium">No priority streamers are being monitored</p><p className="mt-1 text-sm text-muted-foreground">Add channels under Game rules. Prediction monitoring does not require idle watching.</p></div> : predictions.map((prediction) => <PredictionCard key={prediction.channel_id} prediction={prediction} />)}
       </div>
       <div className="grid items-stretch gap-5 lg:grid-cols-2 xl:grid-cols-3">
@@ -620,6 +622,7 @@ function Predictions({ predictions, draft, dirty, busy, onChange, onSave }: { pr
           <Toggle label="Watch priority streamers while idle" description="Only controls idle viewing. Drop and badge farming always keep their normal priority." checked={Boolean(draft.idle_streamer_watch)} onChange={(value) => onChange("idle_streamer_watch", value)} />
           <Separator />
           <Toggle label="Automatic betting" description="Allow DropForge to submit a prediction when the conservative edge and liquidity checks pass." checked={settings.auto_bet} onChange={(value) => change("auto_bet", value)} />
+          <Toggle label="Always bet an underdog" description="If no outcome reaches the edge target, use the most defensible underdog and a small risk-sized stake. Liquidity, reserve, cap, terms, and region checks still apply." checked={settings.always_bet_underdog} onChange={(value) => change("always_bet_underdog", value)} />
           <Toggle label="Dry run" description="Calculate and log a suggested stake without spending channel points." checked={settings.dry_run} onChange={(value) => change("dry_run", value)} />
           <p className="mt-auto rounded-xl border border-amber-500/25 bg-amber-500/8 p-3 text-xs leading-relaxed text-muted-foreground">Predictions use Twitch channel points and can lose. Leave dry run on until the observed suggestions match your risk tolerance.</p>
         </SettingsGroup>
@@ -644,10 +647,20 @@ function Predictions({ predictions, draft, dirty, busy, onChange, onSave }: { pr
 }
 
 const RISK_LEVELS = [
-  { label: "Conservative", detail: "Quarter Kelly · current behavior" },
-  { label: "Balanced", detail: "Half Kelly · moderate sizing" },
-  { label: "Adventurous", detail: "Full Kelly · positive-edge bets only" },
+  { label: "Conservative", detail: "Quarter Kelly · fallback capped at 1%" },
+  { label: "Balanced", detail: "Half Kelly · fallback capped at 2.5%" },
+  { label: "Adventurous", detail: "Full Kelly · fallback capped at 5%" },
 ]
+
+function PredictionRoute({ prediction }: { prediction: Prediction }) {
+  const status = prediction.betting_availability || "UNKNOWN"
+  const message = status === "AVAILABLE" ? "Point bets expected available" : status === "RESTRICTED" ? "Point bets unavailable" : status === "CONDITIONAL" ? "Availability depends on stream category" : "Availability not verified"
+  const tone = status === "AVAILABLE" ? "text-emerald-700 dark:text-emerald-400" : status === "RESTRICTED" ? "text-destructive" : status === "CONDITIONAL" ? "text-amber-700 dark:text-amber-300" : "text-muted-foreground"
+  return <div className="flex flex-wrap items-center justify-between gap-x-6 gap-y-2 rounded-xl bg-muted/60 px-4 py-3 text-sm">
+    <div className="min-w-0"><span className="text-muted-foreground">Twitch request route</span><p className="truncate font-medium">{prediction.request_location || "Unknown location"}{prediction.request_ip && <span className="ml-2 font-mono text-xs font-normal text-muted-foreground">{prediction.request_ip}</span>}</p></div>
+    <p className={cn("font-medium", tone)}>{message}</p>
+  </div>
+}
 
 function PredictionRisk({ value, onChange }: { value: number; onChange: (value: number) => void }) {
   const selected = RISK_LEVELS[value] || RISK_LEVELS[0]

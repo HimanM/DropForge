@@ -2369,6 +2369,7 @@ class PredictionsPanel:
         settings = manager._twitch.settings.predictions
         self._idle = IntVar(master, int(manager._twitch.settings.idle_streamer_watch))
         self._auto = IntVar(master, int(settings["auto_bet"]))
+        self._always = IntVar(master, int(settings["always_bet_underdog"]))
         self._dry = IntVar(master, int(settings["dry_run"]))
         self._risk = IntVar(master, int(settings["risk_level"]))
         self._values = {
@@ -2381,11 +2382,16 @@ class PredictionsPanel:
         }
         controls = ttk.LabelFrame(master, text="Prediction controls", padding=8)
         controls.pack(fill="x")
-        ttk.Checkbutton(controls, text="Watch priority streamers while idle", variable=self._idle).grid(row=0, column=0, columnspan=2, sticky="w")
-        ttk.Checkbutton(controls, text="Automatic betting", variable=self._auto).grid(row=1, column=0, sticky="w")
-        ttk.Checkbutton(controls, text="Dry run (do not spend points)", variable=self._dry).grid(row=1, column=1, sticky="w")
+        ttk.Checkbutton(controls, text="Watch priority streamers while idle", variable=self._idle).grid(row=0, column=0, sticky="w")
+        ttk.Checkbutton(controls, text="Automatic betting", variable=self._auto).grid(row=0, column=1, sticky="w")
+        ttk.Checkbutton(controls, text="Dry run (do not spend points)", variable=self._dry).grid(row=0, column=2, sticky="w")
+        ttk.Checkbutton(
+            controls,
+            text="Always use a small underdog fallback",
+            variable=self._always,
+        ).grid(row=1, column=0, columnspan=3, sticky="w", pady=(4, 0))
         risk = ttk.Frame(controls)
-        risk.grid(row=2, column=0, columnspan=3, sticky="ew", pady=(4, 2))
+        risk.grid(row=2, column=0, columnspan=3, sticky="ew", pady=(6, 2))
         ttk.Label(risk, text="Risk tolerance").pack(side="left")
         self._risk_scale = ttk.Scale(
             risk, from_=0, to=2, variable=self._risk,
@@ -2409,7 +2415,16 @@ class PredictionsPanel:
         for column in range(3):
             controls.columnconfigure(column, weight=1)
         ttk.Button(controls, text="Save", command=self.save).grid(row=7, column=2, sticky="e", pady=(6, 0))
-        ttk.Label(controls, text="Predictions can lose channel points. Use dry run first.", style="yellow.TLabel").grid(row=7, column=0, columnspan=2, sticky="w")
+        ttk.Label(
+            controls,
+            text="Predictions can lose channel points. Underdog fallback still keeps liquidity, reserve, and bet caps.",
+            style="PredictionWarning.TLabel",
+        ).grid(row=7, column=0, columnspan=2, sticky="w")
+
+        self._network = StringVar(
+            master, "Twitch request location: checking · Betting availability: unknown"
+        )
+        ttk.Label(master, textvariable=self._network).pack(fill="x", pady=(8, 0))
 
         self._tree = ttk.Treeview(master, columns=("channel", "status", "balance", "bet", "pool", "users", "decision"), show="headings")
         for key, label, width in (
@@ -2424,7 +2439,9 @@ class PredictionsPanel:
     def save(self) -> None:
         try:
             values: dict[str, Any] = {
-                "auto_bet": bool(self._auto.get()), "dry_run": bool(self._dry.get()),
+                "auto_bet": bool(self._auto.get()),
+                "always_bet_underdog": bool(self._always.get()),
+                "dry_run": bool(self._dry.get()),
                 "risk_level": self._risk.get(),
                 **{
                     key: float(variable.get()) if key == "edge_percent" else int(variable.get())
@@ -2446,6 +2463,14 @@ class PredictionsPanel:
 
     def update(self, predictions: list[dict[str, Any]]) -> None:
         self._tree.delete(*self._tree.get_children())
+        if predictions:
+            prediction = predictions[0]
+            location = prediction.get("request_location") or "unknown"
+            ip = prediction.get("request_ip") or "IP unavailable"
+            availability = str(prediction.get("betting_availability") or "UNKNOWN").lower()
+            self._network.set(
+                f"Twitch request location: {location} ({ip}) · Betting availability: {availability}"
+            )
         for prediction in predictions:
             outcomes = prediction.get("outcomes", [])
             stake = int(prediction.get("stake") or prediction.get("suggested_stake") or 0)
@@ -2497,13 +2522,7 @@ class GUIManager:
             sublayout = original[0][1]["children"][0][1]
             sublayout["children"] = sublayout["children"][0][1]["children"]
             style.layout("TNotebook.Tab", original)
-            # remove Checkbutton.focus dotted line from checkbuttons
             style.configure("TCheckbutton", padding=0)
-            original = style.layout("TCheckbutton")
-            sublayout = original[0][1]["children"]
-            sublayout[1] = sublayout[1][1]["children"][0]
-            del original[0][1]["children"][1]
-            style.layout("TCheckbutton", original)
         # label style - green, yellow and red text
         style.configure("green.TLabel", foreground="green")
         style.configure("yellow.TLabel", foreground="goldenrod")
@@ -2828,6 +2847,11 @@ class GUIManager:
         s.configure("TLabel", background=bg, foreground=fg)
         s.configure("TLabelframe", background=bg, foreground=fg)
         s.configure("TLabelframe.Label", background=bg, foreground=fg)
+        s.configure(
+            "PredictionWarning.TLabel",
+            background=bg,
+            foreground="#fbbf24" if dark else "#92400e",
+        )
         # Buttons and checks
         s.configure("TButton", background=surface, foreground=fg, bordercolor=border)
         s.map(

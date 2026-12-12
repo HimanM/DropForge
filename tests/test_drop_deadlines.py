@@ -67,12 +67,33 @@ class DeadlineSwitchTests(unittest.IsolatedAsyncioTestCase):
         client = SimpleNamespace(settings=SimpleNamespace(skip_unfinishable_drops=True),
             watching_channel=SimpleNamespace(get=AsyncMock(side_effect=[channel, asyncio.CancelledError()])),
             can_watch=Mock(return_value=False), can_idle_watch=Mock(return_value=False),
-            stop_watching=Mock(), change_state=Mock(), print=Mock())
+            stop_watching=Mock(), change_state=Mock(), print=Mock(), badge_farming=False)
         with self.assertRaises(asyncio.CancelledError):
             await Twitch._watch_loop.__wrapped__(client)
         channel.send_watch.assert_not_awaited()
         client.stop_watching.assert_called_once()
         client.change_state.assert_called_once_with(State.GAMES_UPDATE)
+
+    async def test_unfinishable_badge_watch_refreshes_inventory(self):
+        channel = SimpleNamespace(online=True, name="BadgeChannel", send_watch=AsyncMock())
+        client = SimpleNamespace(
+            settings=SimpleNamespace(skip_unfinishable_drops=True),
+            watching_channel=SimpleNamespace(
+                get=AsyncMock(side_effect=[channel, asyncio.CancelledError()])
+            ),
+            can_watch=Mock(return_value=False),
+            can_idle_watch=Mock(return_value=False),
+            stop_watching=Mock(),
+            change_state=Mock(),
+            print=Mock(),
+            badge_farming=True,
+        )
+
+        with self.assertRaises(asyncio.CancelledError):
+            await Twitch._watch_loop.__wrapped__(client)
+
+        channel.send_watch.assert_not_awaited()
+        client.change_state.assert_called_once_with(State.INVENTORY_FETCH)
 
     async def test_idle_streamer_is_not_rejected_as_an_unfinishable_drop(self):
         channel = SimpleNamespace(
@@ -89,9 +110,28 @@ class DeadlineSwitchTests(unittest.IsolatedAsyncioTestCase):
             change_state=Mock(),
             print=Mock(),
             _watch_sleep=AsyncMock(),
+            badge_farming=False,
         )
         with self.assertRaises(asyncio.CancelledError):
             await Twitch._watch_loop.__wrapped__(client)
         channel.send_watch.assert_awaited_once()
         client.stop_watching.assert_not_called()
         client.change_state.assert_not_called()
+
+    async def test_offline_badge_channel_refreshes_channel_discovery(self):
+        channel = SimpleNamespace(online=False, name="BadgeChannel")
+        client = SimpleNamespace(
+            settings=SimpleNamespace(skip_unfinishable_drops=True),
+            watching_channel=SimpleNamespace(
+                get=AsyncMock(side_effect=[channel, asyncio.CancelledError()])
+            ),
+            stop_watching=Mock(),
+            change_state=Mock(),
+            badge_farming=True,
+        )
+
+        with self.assertRaises(asyncio.CancelledError):
+            await Twitch._watch_loop.__wrapped__(client)
+
+        client.stop_watching.assert_called_once()
+        client.change_state.assert_called_once_with(State.INVENTORY_FETCH)

@@ -139,6 +139,8 @@ class PortableCLIManager(TUIManager):
         "/predictions",
         "/bet on",
         "/bet off",
+        "/underdog-fallback on",
+        "/underdog-fallback off",
         "/dry-run on",
         "/dry-run off",
         "/risk",
@@ -431,6 +433,10 @@ class PortableCLIManager(TUIManager):
             self._set_idle_streamer_watch(rest.lower() in {"1", "on", "true", "yes"})
         elif command == "bet":
             self._change_prediction_setting("auto_bet", rest.lower() in {"1", "on", "true", "yes"})
+        elif command == "underdog-fallback":
+            self._change_prediction_setting(
+                "always_bet_underdog", rest.lower() in {"1", "on", "true", "yes"}
+            )
         elif command == "dry-run":
             self._change_prediction_setting("dry_run", rest.lower() in {"1", "on", "true", "yes"})
         elif command == "risk":
@@ -460,7 +466,7 @@ class PortableCLIManager(TUIManager):
             return list(self.state.streamers)
         if command == "/switch":
             return [channel.name for channel in self.state.channels.values()]
-        if command in {"/farm-unlinked", "/badges", "/auto-badges", "/skip-unfinishable", "/trust-allowed", "/idle-watch", "/bet", "/dry-run", "/filter not-linked", "/filter upcoming", "/filter expired", "/filter excluded", "/filter finished"}:
+        if command in {"/farm-unlinked", "/badges", "/auto-badges", "/skip-unfinishable", "/trust-allowed", "/idle-watch", "/bet", "/underdog-fallback", "/dry-run", "/filter not-linked", "/filter upcoming", "/filter expired", "/filter excluded", "/filter finished"}:
             return ["on", "off"]
         if command == "/mode":
             return ["priority-only", "ending-soonest", "low-availability"]
@@ -478,7 +484,7 @@ class PortableCLIManager(TUIManager):
         if key == "risk_level":
             labels = {label.lower(): index for index, label in enumerate(RISK_LABELS)}
             value = labels.get(str(value).lower(), value)
-        if key not in {"auto_bet", "dry_run"}:
+        if key not in {"auto_bet", "always_bet_underdog", "dry_run"}:
             try:
                 value = float(value) if key == "edge_percent" else int(value)
             except (TypeError, ValueError):
@@ -630,6 +636,7 @@ class PortableCLIManager(TUIManager):
             ("/trust-allowed on|off", "Trust explicitly allowed channels when Twitch omits a campaign"),
             ("/idle-watch on|off", "Watch preferred streamers when drop and badge work is idle"),
             ("/bet on|off", "Enable or disable automatic channel-point predictions"),
+            ("/underdog-fallback on|off", "Place a small risk-sized underdog bet when the edge gate fails"),
             ("/dry-run on|off", "Calculate predictions without spending points"),
             ("/risk conservative|balanced|adventurous", "Set prediction stake sizing"),
             ("/prediction-set risk_level <conservative|balanced|adventurous>", "Set prediction risk sizing"),
@@ -1072,6 +1079,9 @@ class PortableCLIManager(TUIManager):
         summary.add_column()
         summary.add_row("Idle streamer watch", "on" if self.state.idle_streamer_watch else "off")
         summary.add_row("Automatic betting", "on" if settings.get("auto_bet") else "off")
+        summary.add_row(
+            "Underdog fallback", "on" if settings.get("always_bet_underdog") else "off"
+        )
         summary.add_row("Dry run", "on" if settings.get("dry_run", True) else "off")
         summary.add_row("Risk", RISK_LABELS[int(settings.get("risk_level", 0))])
         summary.add_row("Stake", f"{settings.get('min_stake', -1)} – {settings.get('max_stake', 0)} (reserve {settings.get('reserve', 0)})")
@@ -1082,6 +1092,17 @@ class PortableCLIManager(TUIManager):
             f"{settings.get('long_delay_seconds', 0)}s after open"
             + (f" · wait for {long_lead}s remaining" if long_lead else ""),
         )
+        if self.state.predictions:
+            first = self.state.predictions[0]
+            summary.add_row(
+                "Request location",
+                f"{first.get('request_location') or 'unknown'} "
+                f"({first.get('request_ip') or 'IP unavailable'})",
+            )
+            summary.add_row(
+                "Betting availability",
+                str(first.get("betting_availability") or "UNKNOWN").lower(),
+            )
         console.print(Panel(summary, title=f"[bold {_C_CYAN}]Prediction controls[/]", border_style=_C_PANEL_BORDER))
 
         table = Table(box=box.SIMPLE_HEAVY, expand=True, show_header=True)

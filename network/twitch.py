@@ -1271,6 +1271,10 @@ class Twitch:
             if not channel.online:
                 # if the channel isn't online anymore, we stop watching it
                 self.stop_watching()
+                if self.badge_farming:
+                    # Refreshing the inventory rebuilds the free-badge candidates and
+                    # immediately returns normal drop work to the front of the queue.
+                    self.change_state(State.INVENTORY_FETCH)
                 continue
             if (
                 getattr(self.settings, "skip_unfinishable_drops", False)
@@ -1279,7 +1283,9 @@ class Twitch:
             ):
                 self.print(f"No finishable drops remain on {channel.name}; checking the next category.")
                 self.stop_watching()
-                self.change_state(State.GAMES_UPDATE)
+                self.change_state(
+                    State.INVENTORY_FETCH if self.badge_farming else State.GAMES_UPDATE
+                )
                 continue
             stream = channel._stream
             started = monotonic()
@@ -1609,7 +1615,9 @@ class Twitch:
                             f"(🎁: {stream_before.drops_enabled and '✔' or '❌'} -> "
                             f"{stream_after.drops_enabled and '✔' or '❌'})"
                         )
-                    self.change_state(State.CHANNEL_SWITCH)
+                    self.change_state(
+                        State.INVENTORY_FETCH if self.badge_farming else State.CHANNEL_SWITCH
+                    )
                 else:
                     # Channel stays ONLINE, and either drop or idle watching still applies.
                     pass

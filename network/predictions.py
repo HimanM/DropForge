@@ -19,6 +19,12 @@ if TYPE_CHECKING:
 
 logger = logging.getLogger("TwitchDrops.predictions")
 
+PREDICTION_RESTRICTED_COUNTRIES = {
+    "DK", "KR", "LU", "NL", "PH", "PL", "SG", "SE", "TR",
+}
+PREDICTION_CONDITIONAL_COUNTRIES = {"AU", "BR"}
+LOCATION_URL = "https://ipwho.is/"
+
 PREDICTION_QUERY = """
 query DropForgePrediction($login: String!) {
   channel(name: $login) {
@@ -42,6 +48,18 @@ class PredictionUnavailable(RuntimeError):
     pass
 
 
+def prediction_region_status(country_code: str, region_code: str = "") -> str:
+    country_code = country_code.upper()
+    region_code = region_code.upper()
+    if country_code in PREDICTION_RESTRICTED_COUNTRIES or (
+        country_code == "CA" and region_code == "QC"
+    ):
+        return "RESTRICTED"
+    if country_code in PREDICTION_CONDITIONAL_COUNTRIES:
+        return "CONDITIONAL"
+    return "AVAILABLE" if country_code else "UNKNOWN"
+
+
 class PredictionEngine:
     RETRY_DELAYS = (2, 4, 8, 16, 32)
     CIRCUIT_SECONDS = 15 * 60
@@ -54,6 +72,13 @@ class PredictionEngine:
         self._circuit_until: dict[int, float] = {}
         self._claimed_point_ids: set[str] = set()
         self._request_lock = asyncio.Lock()
+        self._location_lock = asyncio.Lock()
+        self._location_loaded = False
+        self._request_profile = {
+            "request_ip": "",
+            "request_location": "",
+            "betting_availability": "UNKNOWN",
+        }
 
     @property
     def enabled(self) -> bool:
@@ -87,10 +112,11 @@ class PredictionEngine:
             if channel._login.lower() not in configured:
                 continue
             current_ids.add(channel.id)
-            self.states.setdefault(
+            state = self.states.setdefault(
                 channel.id,
                 PredictionState(channel_id=channel.id, channel=channel._login.lower()),
             )
+            self._apply_request_profile(state)
             if channel.online and channel.id not in self._sync_tasks:
                 task = asyncio.create_task(self._sync_with_retry(channel.id))
                 self._sync_tasks[channel.id] = task
@@ -138,6 +164,52 @@ class PredictionEngine:
                 self._schedule(state)
         self._publish()
 
+    def _apply_request_profile(self, state: PredictionState) -> None:
+        state.request_ip = self._request_profile["request_ip"]
+        state.request_location = self._request_profile["request_location"]
+        state.betting_availability = self._request_profile["betting_availability"]
+
+    async def _load_request_profile(self) -> None:
+        if self._location_loaded:
+            return
+        async with self._location_lock:
+            if self._location_loaded:
+                return
+            self._location_loaded = True
+            try:
+                session = await self._twitch.get_session()
+                proxy = str(self._twitch.settings.proxy) or None
+                async with session.get(
+                    LOCATION_URL,
+                    proxy=proxy,
+                    timeout=aiohttp.ClientTimeout(total=8),
+                ) as response:
+                    payload = await response.json()
+                if response.status != 200 or not payload.get("success"):
+                    return
+                country = str(payload.get("country") or "")
+                country_code = str(payload.get("country_code") or "")
+                region = str(payload.get("region") or "")
+                region_code = str(payload.get("region_code") or "")
+                location = ", ".join(part for part in (region, country) if part)
+                self._request_profile.update(
+                    request_ip=str(payload.get("ip") or ""),
+                    request_location=location or country_code,
+                    betting_availability=prediction_region_status(
+                        country_code, region_code
+                    ),
+                )
+            except (aiohttp.ClientError, asyncio.TimeoutError, ValueError, TypeError):
+                logger.debug("Could not determine the Twitch request location", exc_info=True)
+            for state in self.states.values():
+                self._apply_request_profile(state)
+            self._publish()
+
+    def _mark_region_restricted(self) -> None:
+        self._request_profile["betting_availability"] = "RESTRICTED"
+        for state in self.states.values():
+            self._apply_request_profile(state)
+
     async def _gql_once(self, operation: dict[str, Any], *, timeout: float = 15) -> dict[str, Any]:
         async with self._request_lock:
             auth = await self._twitch.get_auth()
@@ -165,6 +237,13 @@ class PredictionEngine:
             errors = payload.get("errors", [])
             if errors:
                 if any(
+                    error.get("extensions", {}).get("code") == "REGION_LOCKED"
+                    or "REGION_LOCKED" in str(error.get("message", ""))
+                    for error in errors
+                ):
+                    self._mark_region_restricted()
+                    raise PredictionUnavailable("REGION_LOCKED")
+                if any(
                     error.get("message") == "failed integrity check"
                     or error.get("extensions", {}).get("code") == "IntegrityCheckFailed"
                     for error in errors
@@ -178,6 +257,7 @@ class PredictionEngine:
         state = self.states.get(channel_id)
         if state is None:
             return
+        await self._load_request_profile()
         circuit_until = self._circuit_until.get(channel_id, 0)
         if time() < circuit_until:
             state.circuit_until = datetime.fromtimestamp(
@@ -277,6 +357,7 @@ class PredictionEngine:
             state.suggested_outcome_title = ""
             state.suggested_stake = 0
             state.suggested_edge = 0.0
+            state.suggested_fallback = False
             state.last_error = ""
             state.decision = "Collecting prediction pool data."
             self._twitch.print(
@@ -363,6 +444,7 @@ class PredictionEngine:
         state.suggested_outcome_title = decision.outcome_title
         state.suggested_stake = decision.amount
         state.suggested_edge = decision.edge
+        state.suggested_fallback = decision.fallback
         if state.tos_accepted is False:
             state.decision = "Betting blocked: accept Twitch's Prediction Terms on Twitch first."
         elif not decision.outcome_id:
@@ -370,7 +452,10 @@ class PredictionEngine:
         else:
             risk = RISK_LABELS[int(self._twitch.settings.predictions["risk_level"])]
             state.decision = (
-                f"{risk} plan: {decision.amount:,} points on {decision.outcome_title} "
+                f"{risk} underdog fallback: {decision.amount:,} points on "
+                f"{decision.outcome_title} ({decision.edge:.1%} conservative edge)."
+                if decision.fallback
+                else f"{risk} plan: {decision.amount:,} points on {decision.outcome_title} "
                 f"({decision.edge:.1%} conservative edge)."
             )
         return decision
@@ -414,6 +499,14 @@ class PredictionEngine:
             self._twitch.print(f"Prediction dry run on {state.channel}: {state.decision}")
             self._publish()
             return
+        if state.betting_availability == "RESTRICTED":
+            state.decision = (
+                "Betting is unavailable from this request location"
+                + (f" ({state.request_location})." if state.request_location else ".")
+            )
+            self._twitch.print(f"Prediction skipped on {state.channel}: {state.decision}")
+            self._publish()
+            return
         await self._place(state, decision.outcome_id, decision.outcome_title, decision.amount)
 
     async def _place(self, state: PredictionState, outcome_id: str, title: str, amount: int) -> None:
@@ -447,6 +540,8 @@ class PredictionEngine:
                 self._publish()
                 return
         except Exception as exc:
+            if "REGION_LOCKED" in str(exc):
+                self._mark_region_restricted()
             state.last_error = str(exc)
             state.decision = "Twitch rejected the prediction request."
             self._publish()
@@ -455,7 +550,10 @@ class PredictionEngine:
         error = result.get("error") or {}
         prediction = result.get("prediction") or {}
         if error.get("code") or not prediction:
-            state.last_error = str(error.get("code") or "Twitch returned no prediction confirmation.")
+            code = str(error.get("code") or "")
+            if code == "REGION_LOCKED":
+                self._mark_region_restricted()
+            state.last_error = code or "Twitch returned no prediction confirmation."
             state.decision = "Twitch rejected the prediction request."
             self._publish()
             return

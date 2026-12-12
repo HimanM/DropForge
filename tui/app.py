@@ -36,6 +36,7 @@ class TwitchDropsTUI(App[None]):
     PREDICTION_TOGGLE_LABELS = {
         "#idle-streamer-watch": "Idle streamer watch",
         "#prediction-auto-bet": "Auto bet",
+        "#prediction-always-underdog": "Underdog fallback",
         "#prediction-dry-run": "Dry run",
     }
 
@@ -143,6 +144,13 @@ class TwitchDropsTUI(App[None]):
         align-horizontal: right;
         background: #171717;
         border-top: solid #383838;
+    }
+
+    #prediction-network {
+        height: auto;
+        color: #b8b2ac;
+        padding: 0 1;
+        margin-bottom: 1;
     }
 
     .section-title {
@@ -473,6 +481,7 @@ class TwitchDropsTUI(App[None]):
                             with Horizontal(id="prediction-toggles"):
                                 yield Checkbox("Watch streamers while idle", id="idle-streamer-watch", compact=True)
                                 yield Checkbox("Automatic betting", id="prediction-auto-bet", compact=True)
+                                yield Checkbox("Underdog fallback", id="prediction-always-underdog", compact=True)
                                 yield Checkbox("Dry run", id="prediction-dry-run", compact=True)
                             with Vertical(classes="prediction-field", id="prediction-risk-field"):
                                 yield Label("Risk profile")
@@ -515,6 +524,10 @@ class TwitchDropsTUI(App[None]):
                             with Vertical(classes="prediction-field"):
                                 yield Label("Long lead (0=off)")
                                 yield Input(id="prediction-long-lead", type="integer", compact=True)
+                    yield Static(
+                        "Twitch request location: checking · Betting availability: unknown",
+                        id="prediction-network",
+                    )
                     yield DataTable(id="predictions-table")
                     with Horizontal(id="prediction-actions"):
                         yield Button("Save prediction settings", id="save-predictions", compact=True)
@@ -749,6 +762,16 @@ class TwitchDropsTUI(App[None]):
         if table is None:
             return
         table.clear()
+        network = self._widget("#prediction-network", Static)
+        if network is not None and self.state.predictions:
+            first = self.state.predictions[0]
+            location = first.get("request_location") or "unknown"
+            ip = first.get("request_ip") or "IP unavailable"
+            availability = str(first.get("betting_availability") or "UNKNOWN").lower()
+            network.update(
+                f"Twitch request location: {location} ({ip}) · "
+                f"Betting availability: {availability}"
+            )
         for channel in self.state.channels.values():
             label = f"> {channel.name}" if channel.watching else channel.name
             row = (label, *channel.row[1:])
@@ -881,6 +904,10 @@ class TwitchDropsTUI(App[None]):
         self._set_checkbox("#idle-streamer-watch", self.state.idle_streamer_watch)
         prediction_settings = self.state.prediction_settings
         self._set_checkbox("#prediction-auto-bet", bool(prediction_settings.get("auto_bet")))
+        self._set_checkbox(
+            "#prediction-always-underdog",
+            bool(prediction_settings.get("always_bet_underdog")),
+        )
         self._set_checkbox("#prediction-dry-run", bool(prediction_settings.get("dry_run", True)))
         risk = self._widget("#prediction-risk", Select)
         if risk is not None:
@@ -1081,10 +1108,13 @@ class TwitchDropsTUI(App[None]):
                 raise ValueError(f"Invalid prediction value: {entry.value!r}.") from exc
 
         auto = self._widget("#prediction-auto-bet", Checkbox)
+        always = self._widget("#prediction-always-underdog", Checkbox)
         dry = self._widget("#prediction-dry-run", Checkbox)
         risk = self._widget("#prediction-risk", Select)
         return {
-            "auto_bet": bool(auto and auto.value), "dry_run": bool(dry and dry.value),
+            "auto_bet": bool(auto and auto.value),
+            "always_bet_underdog": bool(always and always.value),
+            "dry_run": bool(dry and dry.value),
             "risk_level": int(risk.value) if risk is not None and risk.value != Select.NULL else 0,
             "min_stake": value("#prediction-min-stake"),
             "max_stake": value("#prediction-max-stake"), "reserve": value("#prediction-reserve"),
