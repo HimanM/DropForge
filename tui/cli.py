@@ -30,7 +30,7 @@ from rich import box
 from core.constants import PriorityMode
 from models.prediction import RISK_LABELS
 from tui.manager import TUIManager
-from tui.state import CampaignSnapshot
+from tui.state import CampaignSnapshot, prediction_timing
 
 if TYPE_CHECKING:
     from core.utils import Game
@@ -1108,17 +1108,20 @@ class PortableCLIManager(TUIManager):
         table = Table(box=box.SIMPLE_HEAVY, expand=True, show_header=True)
         table.add_column("Channel", style=f"bold {_C_CYAN}")
         table.add_column("State")
+        table.add_column("Timing")
         table.add_column("Balance", justify="right")
         table.add_column("Bet / plan", justify="right")
         table.add_column("Pool", justify="right")
         table.add_column("Users", justify="right")
         table.add_column("Decision", overflow="fold")
+        will_bet = bool(settings.get("auto_bet") and not settings.get("dry_run", True))
         for prediction in self.state.predictions:
             outcomes = prediction.get("outcomes", [])
             stake = int(prediction.get("stake") or prediction.get("suggested_stake") or 0)
             target = prediction.get("suggested_outcome_title", "")
             table.add_row(
                 f"@{prediction.get('channel', '')}", prediction.get("status", "IDLE"),
+                prediction_timing(prediction, will_bet=will_bet),
                 f"{prediction.get('balance'):,}" if prediction.get("balance") is not None else "-",
                 f"{stake:,} · {target}" if stake else "-",
                 f"{sum(int(item.get('points', 0)) for item in outcomes):,}",

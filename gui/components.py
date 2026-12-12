@@ -1500,6 +1500,11 @@ class InventoryOverview:
                 allowed_text += (
                     f"\n{_('gui', 'inventory', 'and_more').format(amount=len(acl) - 4)}"
                 )
+        elif hasattr(campaign, "quest_id"):
+            scope = "Sitewide" if campaign.sitewide else "Verified offers"
+            allowed_text = f"{scope}\n" + "\n".join(game.name for game in campaign.games[:5])
+            if len(campaign.games) > 5:
+                allowed_text += f"\n+{len(campaign.games) - 5} categories"
         else:
             allowed_text = _("gui", "inventory", "all_channels")
         ttk.Label(

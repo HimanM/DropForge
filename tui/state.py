@@ -1,7 +1,10 @@
 from __future__ import annotations
 
 from dataclasses import dataclass, field
+from datetime import datetime, timezone
 from typing import Any
+
+from core.utils import timestamp
 
 
 def clamp_progress(value: float) -> float:
@@ -14,6 +17,30 @@ def clamp_progress(value: float) -> float:
 
 def format_percent(value: float) -> str:
     return f"{clamp_progress(value):.1%}"
+
+
+def prediction_timing(
+    prediction: dict[str, Any], *, will_bet: bool, now: datetime | None = None
+) -> str:
+    if str(prediction.get("status", "IDLE")).upper() != "ACTIVE":
+        return "—"
+    now = now or datetime.now(timezone.utc)
+
+    def remaining(key: str) -> int | None:
+        value = prediction.get(key)
+        if not value:
+            return None
+        try:
+            return max(0, round((timestamp(str(value)) - now).total_seconds()))
+        except (TypeError, ValueError):
+            return None
+
+    scheduled = remaining("scheduled_at")
+    closes = remaining("closes_at")
+    action = "Bet" if will_bet else "Decision"
+    planned = f"{action} now" if scheduled == 0 else f"{action} in {scheduled}s" if scheduled else ""
+    close = f"closes in {closes}s" if closes is not None else ""
+    return " · ".join(part for part in (planned, close) if part) or "—"
 
 
 @dataclass(slots=True)

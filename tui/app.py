@@ -11,7 +11,7 @@ from textual.css.query import NoMatches
 from textual.widget import Widget
 from textual.widgets import Checkbox, Input, Select
 from textual.widgets._button import Button
-from textual.widgets._data_table import DataTable
+from textual.widgets._data_table import CellDoesNotExist, DataTable
 from textual.widgets._footer import Footer
 from textual.widgets._header import Header
 from textual.widgets._label import Label
@@ -21,7 +21,7 @@ from textual.widgets._static import Static
 from textual.widgets._tabbed_content import TabbedContent, TabPane
 
 from core.constants import State
-from tui.state import TUIState, clamp_progress
+from tui.state import TUIState, clamp_progress, prediction_timing
 
 
 _WidgetT = TypeVar("_WidgetT", bound=Widget)
@@ -183,9 +183,20 @@ class TwitchDropsTUI(App[None]):
     .prediction-field Input,
     .prediction-field SelectCurrent {
         background: #242424;
+        color: #f2eee9;
         border: none;
         height: 1;
         padding: 0 1;
+    }
+
+    .prediction-field Input > .input--cursor {
+        background: #ff9b5a;
+        color: #101010;
+    }
+
+    .prediction-field Input > .input--selection {
+        background: #6b351d;
+        color: #ffffff;
     }
 
     .prediction-field Select {
@@ -604,6 +615,7 @@ class TwitchDropsTUI(App[None]):
         self._setup_tables()
         self._ready_for_refresh = True
         self.refresh_all()
+        self.set_interval(1, self.refresh_prediction_timers)
         self.refresh(layout=True)
         self.call_after_refresh(self._on_ready)
 
@@ -642,7 +654,9 @@ class TwitchDropsTUI(App[None]):
 
         predictions = self.query_one("#predictions-table", DataTable)
         predictions.zebra_stripes = False
-        predictions.add_columns("Channel", "Status", "Balance", "Bet / plan", "Pool", "Users", "Decision")
+        predictions.add_columns(
+            "Channel", "Status", "Timing", "Balance", "Bet / plan", "Pool", "Users", "Decision"
+        )
 
     def _refresh_later(self, callback: abc.Callable[[], None]) -> None:
         if self.is_running and self._ready_for_refresh:
@@ -811,6 +825,8 @@ class TwitchDropsTUI(App[None]):
         if table is None:
             return
         table.clear()
+        settings = self.state.prediction_settings
+        will_bet = bool(settings.get("auto_bet") and not settings.get("dry_run", True))
         for prediction in self.state.predictions:
             outcomes = prediction.get("outcomes", [])
             stake = int(prediction.get("stake") or prediction.get("suggested_stake") or 0)
@@ -818,12 +834,30 @@ class TwitchDropsTUI(App[None]):
             table.add_row(
                 f"@{prediction.get('channel', '')}",
                 prediction.get("status", "IDLE"),
+                prediction_timing(prediction, will_bet=will_bet),
                 str(prediction.get("balance") or "-"),
                 f"{stake:,} · {target}" if stake else "-",
                 str(sum(int(outcome.get("points", 0)) for outcome in outcomes)),
                 str(sum(int(outcome.get("users", 0)) for outcome in outcomes)),
                 prediction.get("last_error") or prediction.get("decision", ""),
+                key=str(prediction.get("channel_id", prediction.get("channel", ""))),
             )
+
+    def refresh_prediction_timers(self) -> None:
+        table = self._widget("#predictions-table", DataTable)
+        if table is None:
+            return
+        settings = self.state.prediction_settings
+        will_bet = bool(settings.get("auto_bet") and not settings.get("dry_run", True))
+        for prediction in self.state.predictions:
+            try:
+                table.update_cell(
+                    str(prediction.get("channel_id", prediction.get("channel", ""))),
+                    "Timing",
+                    prediction_timing(prediction, will_bet=will_bet),
+                )
+            except CellDoesNotExist:
+                continue
 
     def _campaign_visible(self, campaign: Any) -> bool:
         filters = self.state.campaign_filters

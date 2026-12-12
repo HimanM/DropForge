@@ -368,6 +368,9 @@ class DropsCampaign:
         self.id: str = data["id"]
         self.name: str = data["name"]
         self.game: Game = Game(data["game"])
+        self.games: tuple[Game, ...] = (self.game,)
+        self.requires_drops_enabled = True
+        self.requires_offer_check = False
         self.linked: bool = data["self"]["isAccountConnected"]
         self.link_url: str = data["accountLinkURL"]
         # campaign's image actually comes from the game object

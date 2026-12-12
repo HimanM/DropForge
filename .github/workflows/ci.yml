@@ -63,10 +63,11 @@ jobs:
           python3 -m unittest discover -s tests -p "test_channel_watch.py" -v
           python3 -m unittest discover -s tests -p "test_streamer_priority.py" -v
           python3 -m unittest discover -s tests -p "test_predictions.py" -v
+          python3 -m unittest discover -s tests -p "test_open_rewards.py" -v
 
       - name: Compile TUI modules
         run: |
-          python3 -m compileall -q tui tdminer.py network/twitch.py core/utils.py
+          python3 -m compileall -q tui tdminer.py network/twitch.py models/open_rewards.py core/utils.py
 
   web:
     name: Linux Web UI

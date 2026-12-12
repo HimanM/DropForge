@@ -80,6 +80,36 @@ class PredictionDecisionTests(unittest.TestCase):
         self.assertFalse(decision.outcome_id)
         self.assertIn("participants", decision.reason)
 
+    def test_single_participant_fallback_bets_minimum_on_empty_outcome(self) -> None:
+        self.settings.update(min_users=1, min_stake=-1, min_pool=2_000)
+        outcomes = [
+            PredictionOutcome("occupied", "Occupied", points=1, users=1),
+            PredictionOutcome("empty", "Empty", points=0, users=0),
+        ]
+
+        decision = conservative_underdog(outcomes, 10_000, self.settings)
+
+        self.assertEqual(decision.outcome_id, "empty")
+        self.assertEqual(decision.amount, 10)
+        self.assertTrue(decision.fallback)
+
+    def test_single_participant_fallback_chooses_only_an_empty_outcome(self) -> None:
+        self.settings.update(min_users=1, min_stake=25)
+        outcomes = [
+            PredictionOutcome("occupied", "Occupied", points=10, users=1),
+            PredictionOutcome("empty-a", "Empty A"),
+            PredictionOutcome("empty-b", "Empty B"),
+        ]
+
+        decision = conservative_underdog(outcomes, 10_000, self.settings)
+
+        self.assertIn(decision.outcome_id, {"empty-a", "empty-b"})
+        self.assertEqual(decision.amount, 25)
+
+    def test_validation_accepts_one_participant_minimum(self) -> None:
+        self.settings["min_users"] = 1
+        self.assertEqual(validate_prediction_settings(self.settings)["min_users"], 1)
+
     def test_prediction_region_status_matches_twitch_restrictions(self) -> None:
         self.assertEqual(prediction_region_status("SG"), "RESTRICTED")
         self.assertEqual(prediction_region_status("CA", "QC"), "RESTRICTED")

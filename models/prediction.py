@@ -2,6 +2,7 @@ from __future__ import annotations
 
 from dataclasses import asdict, dataclass, field
 from math import sqrt
+from random import choice
 from typing import Any
 
 
@@ -88,6 +89,24 @@ def conservative_underdog(
         return PredictionDecision(reason="At least two outcomes are required.")
     if total_users < int(settings["min_users"]):
         return PredictionDecision(reason=f"Waiting for {settings['min_users']} participants.")
+    if total_users == 1 and int(settings["min_users"]) == 1:
+        empty_outcomes = [outcome for outcome in outcomes if outcome.users == 0]
+        if empty_outcomes:
+            available = max(0, balance - int(settings["reserve"]))
+            amount = TWITCH_MIN_STAKE if int(settings["min_stake"]) == -1 else int(settings["min_stake"])
+            amount = min(amount, int(settings["max_stake"]), TWITCH_MAX_STAKE, available)
+            if amount < TWITCH_MIN_STAKE:
+                return PredictionDecision(
+                    reason="The configured balance reserve leaves no minimum stake available."
+                )
+            outcome = choice(empty_outcomes)
+            return PredictionDecision(
+                outcome_id=outcome.id,
+                outcome_title=outcome.title,
+                amount=amount,
+                fallback=True,
+                reason=f"Single-participant fallback on the empty {outcome.title} outcome.",
+            )
     if total_points < int(settings["min_pool"]):
         return PredictionDecision(reason=f"Waiting for a {settings['min_pool']:,}-point pool.")
 

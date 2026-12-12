@@ -294,6 +294,9 @@ class TUIInventory:
             allowed_channels = ", ".join(ch.name for ch in allowed[:5])
             if len(allowed) > 5:
                 allowed_channels += f", +{len(allowed) - 5}"
+        elif hasattr(campaign, "quest_id"):
+            scope = "Sitewide" if campaign.sitewide else "Verified channel offers"
+            allowed_channels = f"{scope}: {', '.join(game.name for game in campaign.games)}"
         else:
             allowed_channels = _("gui", "inventory", "all_channels")
         drops = tuple(
@@ -302,7 +305,15 @@ class TUIInventory:
         )
         settings = self._manager._twitch.settings
         priority_only = settings.priority_mode is PriorityMode.PRIORITY_ONLY
-        game_name = campaign.game.name
+        games = getattr(campaign, "games", (campaign.game,))
+        game_names = [game.name for game in games]
+        game_name = ", ".join(game_names)
+        excluded = (
+            all(name in settings.exclude for name in game_names)
+            if hasattr(campaign, "quest_id")
+            else game_name in settings.exclude
+            or priority_only and game_name not in settings.priority
+        )
         return CampaignSnapshot(
             id=campaign.id,
             name=campaign.name,
@@ -312,8 +323,7 @@ class TUIInventory:
             active=campaign.active,
             upcoming=campaign.upcoming,
             expired=campaign.expired,
-            excluded=game_name in settings.exclude
-            or priority_only and game_name not in settings.priority,
+            excluded=excluded,
             finished=campaign.finished,
             required_minutes=campaign.required_minutes,
             progress=campaign.progress,

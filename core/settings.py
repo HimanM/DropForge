@@ -71,7 +71,7 @@ def validate_prediction_settings(value: Any) -> PredictionSettings:
         raise ValueError("Minimum stake cannot exceed maximum stake.")
     bounds = {
         "risk_level": (0, 2),
-        "reserve": (0, 10_000_000), "min_users": (2, 1_000_000),
+        "reserve": (0, 10_000_000), "min_users": (1, 1_000_000),
         "min_pool": (0, 1_000_000_000), "short_window_seconds": (60, 1_800),
         "short_lead_seconds": (1, 30), "long_delay_seconds": (10, 1_800),
         "long_lead_seconds": (0, 1_800),

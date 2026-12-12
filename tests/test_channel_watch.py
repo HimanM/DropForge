@@ -27,6 +27,16 @@ class _Response:
 
 
 class ChannelWatchTest(unittest.IsolatedAsyncioTestCase):
+    def test_offline_channel_forgets_open_reward_offers(self):
+        channel = object.__new__(Channel)
+        channel.available_campaign_ids = {"old-offer"}
+        channel._stream = object()
+
+        channel.external_update({"stream": None}, [])
+
+        self.assertEqual(channel.available_campaign_ids, set())
+        self.assertIsNone(channel._stream)
+
     def test_trusted_acl_campaign_is_accepted_when_available_drops_omits_it(self):
         channel = object.__new__(Channel)
         channel.id = 456
