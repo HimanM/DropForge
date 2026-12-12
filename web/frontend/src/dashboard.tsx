@@ -653,11 +653,12 @@ const RISK_LEVELS = [
 ]
 
 function PredictionRoute({ prediction }: { prediction: Prediction }) {
+  const [showIp, setShowIp] = useState(false)
   const status = prediction.betting_availability || "UNKNOWN"
   if (!prediction.request_location && !prediction.request_ip && status === "UNKNOWN") return null
   const message = status === "AVAILABLE" ? "Point bets expected available" : status === "RESTRICTED" ? "Point bets unavailable" : status === "CONDITIONAL" ? "Availability depends on stream category" : "Availability not verified"
   const tone = status === "AVAILABLE" ? "text-emerald-700 dark:text-emerald-400" : status === "RESTRICTED" ? "text-destructive" : status === "CONDITIONAL" ? "text-amber-700 dark:text-amber-300" : "text-muted-foreground"
-  return <p className="text-xs text-muted-foreground">Twitch route: <span className="font-medium text-foreground">{prediction.request_location || prediction.request_ip}</span>{prediction.request_location && prediction.request_ip && <span className="ml-1 font-mono">({prediction.request_ip})</span>}<span className="mx-2">·</span><span className={cn("font-medium", tone)}>{message}</span></p>
+  return <p className="text-xs text-muted-foreground">Twitch route: <span className="font-medium text-foreground">{prediction.request_location || "IP hidden"}</span>{prediction.request_ip && <>{showIp && <span className="ml-1 font-mono">({prediction.request_ip})</span>}<button type="button" className="ml-1 font-medium text-primary hover:underline" aria-expanded={showIp} onClick={() => setShowIp((visible) => !visible)}>{showIp ? "Hide IP" : "Show IP"}</button></>}<span className="mx-2">·</span><span className={cn("font-medium", tone)}>{message}</span></p>
 }
 
 function PredictionRisk({ value, onChange }: { value: number; onChange: (value: number) => void }) {
