@@ -3,7 +3,7 @@ from datetime import datetime, timedelta, timezone
 from types import SimpleNamespace
 from unittest.mock import AsyncMock, Mock
 
-from core.constants import State
+from core.constants import PriorityMode, State
 from models.open_rewards import fetch_open_rewards, parse_open_rewards
 
 
@@ -15,6 +15,8 @@ class OpenRewardTests(unittest.TestCase):
             settings=SimpleNamespace(
                 completed_badges=set(),
                 skip_unfinishable_drops=False,
+                priority_mode=PriorityMode.PRIORITY_ONLY,
+                priority=[],
             ),
             _auth_state=SimpleNamespace(user_id=42),
             _open_reward_pending={},
@@ -46,6 +48,7 @@ class OpenRewardTests(unittest.TestCase):
                 "rewards": [{
                     "id": "reward-1",
                     "name": "Badge",
+                    "redemptionURL": "https://help.twitch.tv/s/article/chat-badges",
                     "thumbnailImage": {"image1xURL": "https://example.test/badge.png"},
                 }],
             }],
@@ -160,6 +163,27 @@ class OpenRewardTests(unittest.TestCase):
         campaign = parse_open_rewards(self.twitch, available, progress)[0]
 
         self.assertFalse(campaign.has_free_badge)
+        self.assertTrue(campaign.can_earn())
+
+    def test_external_reward_requires_priority_in_priority_only_mode(self) -> None:
+        self.quest["rewardGroups"][0]["rewards"][0]["redemptionURL"] = (
+            "https://bethesda.net/redeem"
+        )
+        campaign = parse_open_rewards(self.twitch, *self.responses())[0]
+
+        self.assertFalse(campaign.can_earn())
+        self.assertFalse(campaign.can_earn_within(self.now + timedelta(hours=1)))
+        self.twitch.settings.priority_mode = PriorityMode.ENDING_SOONEST
+        self.assertTrue(campaign.can_earn())
+        self.twitch.settings.priority_mode = PriorityMode.PRIORITY_ONLY
+        self.twitch.settings.priority.append("Game B")
+        self.assertTrue(campaign.can_earn())
+        self.assertTrue(campaign.can_earn_within(self.now + timedelta(hours=1)))
+
+    def test_twitch_hosted_reward_remains_idle_badge_work(self) -> None:
+        campaign = parse_open_rewards(self.twitch, *self.responses())[0]
+
+        self.assertFalse(campaign.external_reward)
         self.assertTrue(campaign.can_earn())
 
     def test_completed_campaign_without_active_progress_is_not_farmed_again(self) -> None:
@@ -323,6 +347,8 @@ class OpenRewardFetchTests(unittest.IsolatedAsyncioTestCase):
             settings=SimpleNamespace(
                 completed_badges=set(),
                 skip_unfinishable_drops=False,
+                priority_mode=PriorityMode.PRIORITY_ONLY,
+                priority=[],
             ),
             _auth_state=SimpleNamespace(user_id=42),
             _open_reward_pending={},
