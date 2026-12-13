@@ -4,7 +4,8 @@ from __future__ import annotations
 import sys
 from pathlib import Path
 
-SELF_PATH = str(Path(".").resolve())
+PROJECT_ROOT = Path(SPECPATH).resolve().parent
+SELF_PATH = str(PROJECT_ROOT)
 if SELF_PATH not in sys.path:
     sys.path.insert(0, SELF_PATH)
 
@@ -43,7 +44,7 @@ hiddenimports = [
 ]
 
 a = Analysis(
-    ["tdminer.py"],
+    [str(PROJECT_ROOT / "tdminer.py")],
     datas=datas,
     hiddenimports=hiddenimports,
     excludes=[

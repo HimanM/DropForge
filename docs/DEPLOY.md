@@ -60,8 +60,8 @@ python main.py
 Or use the provided batch scripts:
 
 ```cmd
-setup_env.bat
-run_dev.bat
+scripts\setup_env.bat
+scripts\run_dev.bat
 ```
 
 #### TUI / CLI (from source)
@@ -264,7 +264,7 @@ tdminer
 | pip | Package manager | Included with Python |
 | PyInstaller | Binary packaging | `pip install pyinstaller` |
 | git | Source checkout | https://git-scm.com |
-| 7z (Windows) | Release packaging | Optional, for `pack.bat` |
+| 7z (Windows) | Release packaging | Optional, for `scripts\pack.bat` |
 
 ### Building the GUI
 
@@ -277,27 +277,27 @@ git clone https://github.com/HimanM/DropForge.git
 cd DropForge
 
 # Set up environment (installs requirements.txt)
-setup_env.bat
+scripts\setup_env.bat
 
 # Build
-build.bat
+scripts\build.bat
 
 # Or manually:
 py -m venv build-env
 .\build-env\Scripts\Activate.ps1
 pip install -r requirements.txt pyinstaller
-pyinstaller build.spec
+pyinstaller packaging/build.spec
 
 # Package the release
-pack.bat
+scripts\pack.bat
 ```
 
 Output: `dist/DropForge.exe`
 
-The `build.bat` script:
+The `scripts\build.bat` script:
 1. Creates/uses the `env/` virtual environment
 2. Installs PyInstaller if missing
-3. Runs `pyinstaller build.spec`
+3. Runs `pyinstaller packaging/build.spec`
 4. Output goes to `dist/`
 
 #### Linux GUI Build (PyInstaller)
@@ -316,7 +316,7 @@ source env/bin/activate
 pip install -r requirements.txt pyinstaller
 
 # On headless systems, use xvfb for the build
-xvfb-run --auto-servernum pyinstaller build.spec
+xvfb-run --auto-servernum pyinstaller packaging/build.spec
 
 # If libXft is old (< 2.3.5), build a newer version first:
 mkdir -p /tmp/libXft && cd /tmp/libXft
@@ -326,7 +326,7 @@ tar xvf libXft.tar.xz && cd libXft-*
 make -j$(nproc) && make install-strip
 cd -
 
-LD_LIBRARY_PATH=/tmp/libXft/lib xvfb-run --auto-servernum pyinstaller build.spec
+LD_LIBRARY_PATH=/tmp/libXft/lib xvfb-run --auto-servernum pyinstaller packaging/build.spec
 ```
 
 Output: `dist/DropForge` (one-dir) or single executable
@@ -359,7 +359,7 @@ python3 -m venv env
 source env/bin/activate
 pip install -r requirements.txt pyinstaller
 
-pyinstaller build.spec --noconfirm
+pyinstaller packaging/build.spec --noconfirm
 ```
 
 Output: `dist/DropForge.app`
@@ -378,7 +378,7 @@ python3 -m venv env
 source env/bin/activate
 pip install -r requirements-tui.txt pyinstaller
 
-pyinstaller build_tui.spec --noconfirm
+pyinstaller packaging/build_tui.spec --noconfirm
 ```
 
 Output: `dist/tdminer`
@@ -395,7 +395,7 @@ python3 -m venv env
 source env/bin/activate
 pip install -r requirements-tui.txt pyinstaller
 
-pyinstaller build_tui.spec --noconfirm
+pyinstaller packaging/build_tui.spec --noconfirm
 ```
 
 Output: `dist/tdminer`
@@ -451,10 +451,10 @@ To trigger a build manually, go to Actions > Build > Run workflow.
 
 | Platform | GUI Build | TUI Build |
 |----------|-----------|-----------|
-| Windows | PyInstaller (`build.spec`) | Source only |
-| Linux x86_64 | PyInstaller or AppImage | PyInstaller (`build_tui.spec`) |
-| Linux aarch64 | PyInstaller or AppImage | PyInstaller (`build_tui.spec`) |
-| macOS | PyInstaller (`build.spec`) | PyInstaller (`build_tui.spec`) |
+| Windows | PyInstaller (`packaging/build.spec`) | Source only |
+| Linux x86_64 | PyInstaller or AppImage | PyInstaller (`packaging/build_tui.spec`) |
+| Linux aarch64 | PyInstaller or AppImage | PyInstaller (`packaging/build_tui.spec`) |
+| macOS | PyInstaller (`packaging/build.spec`) | PyInstaller (`packaging/build_tui.spec`) |
 | Termux | Not available | Source install |
 
 ### System Dependencies

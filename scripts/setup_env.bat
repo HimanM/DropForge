@@ -1,8 +1,7 @@
 @echo off
 
-REM Get the directory path of the script
-set "dirpath=%~dp0"
-if "%dirpath:~-1%" == "\" set "dirpath=%dirpath:~0,-1%"
+REM Resolve the repository root from scripts\.
+for %%I in ("%~dp0..") do set "dirpath=%%~fI"
 
 REM Check if git is installed
 git --version > nul 2>&1

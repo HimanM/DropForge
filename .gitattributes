@@ -1,3 +1,9 @@
 *.sh text eol=lf
+/scripts/build.bat -text whitespace=cr-at-eol
+/scripts/setup_env.bat -text whitespace=cr-at-eol
+/scripts/pack.bat text eol=lf
+/scripts/run_dev.bat text eol=lf
+/packaging/build.spec -text whitespace=cr-at-eol
+/packaging/build_tui.spec text eol=lf
 web/frontend/index.html text eol=lf
 web/static/index.html text eol=lf

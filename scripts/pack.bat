@@ -1,9 +1,11 @@
 @echo off
+for %%I in ("%~dp0..") do set "dirpath=%%~fI"
+pushd "%dirpath%"
 IF NOT EXIST 7z.exe GOTO NO7Z
 IF NOT EXIST "Twitch Drops Miner" mkdir "Twitch Drops Miner"
 rem Prepare files
 copy /y /v dist\*.exe "Twitch Drops Miner"
-copy /y /v manual.txt "Twitch Drops Miner"
+copy /y /v docs\manual.txt "Twitch Drops Miner"
 IF EXIST "Twitch Drops Miner.zip" (
     rem Add action
     set action=a
@@ -21,4 +23,5 @@ GOTO EXIT
 echo No 7z.exe detected, skipping packaging!
 GOTO EXIT
 :EXIT
+popd
 exit %errorlevel%
