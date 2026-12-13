@@ -208,6 +208,10 @@ class TwitchDropsTUI(App[None]):
         background: #3a261b;
     }
 
+    .prediction-field Input.-invalid {
+        background-tint: 0%;
+    }
+
     Screen.compact .prediction-row.timing-row {
         layout: grid;
         grid-size: 2;

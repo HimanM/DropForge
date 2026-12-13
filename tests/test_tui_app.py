@@ -3,7 +3,7 @@ from datetime import datetime, timezone
 from types import SimpleNamespace
 from unittest.mock import PropertyMock, patch
 
-from textual.widgets import Button, TabbedContent
+from textual.widgets import Button, Input, TabbedContent
 
 from core.constants import PriorityMode, State
 from core.settings import PredictionSettings, default_settings
@@ -153,6 +153,13 @@ class TUIApplicationTests(unittest.IsolatedAsyncioTestCase):
                 str(app.query_one("#prediction-auto-bet").label),
             )
             self.assertEqual("25", app.query_one("#prediction-min-users").value)
+
+            entry = app.query_one("#prediction-short-window", Input)
+            entry.focus()
+            entry.value = ""
+            await pilot.pause()
+            self.assertTrue(entry.styles.background_tint.is_transparent)
+            entry.value = "300"
 
             app.query_one("#prediction-min-users").value = "50"
             app.on_button_pressed(SimpleNamespace(button=SimpleNamespace(id="save-predictions")))
