@@ -58,7 +58,7 @@ import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs"
 import { cn } from "@/lib/utils"
 import { filterCampaigns, type CampaignFilter, type RewardFilter } from "@/lib/campaigns"
 import { filterLogs, logCategories, type LogFilter } from "@/lib/logs"
-import type { Campaign, MinerState, NotificationSettings, Prediction, PredictionSettings, SessionMeta, Settings } from "@/types"
+import type { Campaign, Drop, MinerState, NotificationSettings, Prediction, PredictionSettings, SessionMeta, Settings } from "@/types"
 
 type Props = {
   session: SessionMeta
@@ -550,13 +550,23 @@ function CampaignCard({ campaign }: { campaign: Campaign }) {
   return <article className="grid overflow-hidden rounded-2xl border border-border bg-card sm:grid-cols-[150px_minmax(0,1fr)]">
     <img className="h-52 w-full object-cover object-top sm:h-full" src={campaign.category_image_url} alt={`${campaign.game} category art`} loading="lazy" />
     <div className="min-w-0 p-4 sm:p-5">
-      <div className="flex items-start justify-between gap-4"><div className="min-w-0"><p className="truncate text-sm font-semibold">{campaign.game}</p><h2 className="mt-1 line-clamp-2 text-base leading-snug text-muted-foreground">{campaign.name}</h2></div><Badge variant="secondary" className={statusTone(campaign.status)}>{campaign.status}</Badge></div>
+      <div className="flex items-start justify-between gap-4"><div className="min-w-0"><p className="line-clamp-2 text-sm font-semibold">{campaign.categories?.join(", ") || campaign.game}</p><h2 className="mt-1 line-clamp-2 text-base leading-snug text-muted-foreground">{campaign.name}</h2></div><Badge variant="secondary" className={statusTone(campaign.status)}>{campaign.status}</Badge></div>
       <div className="mt-4 flex flex-wrap gap-x-4 gap-y-2 text-xs text-muted-foreground"><span className="flex items-center gap-1.5"><ClockIcon />Ends {new Date(campaign.ends).toLocaleDateString()}</span>{badgesOnly ? <span className="text-primary">Free watch-time badges</span> : <span className={campaign.linked || campaign.eligible ? "text-emerald-600 dark:text-emerald-400" : "text-amber-600 dark:text-amber-400"}>{campaign.linked ? "Account linked" : campaign.eligible ? "Farming without link" : "Link required"}</span>}</div>
       <Progress className="mt-5" value={campaign.progress * 100}><ProgressLabel>Progress</ProgressLabel><span className="ml-auto text-sm tabular-nums text-muted-foreground">{percent(campaign.progress)}</span></Progress>
-      <div className="scrollbar-theme mt-5 flex gap-2 overflow-x-auto pb-2">{campaign.drops.flatMap((drop) => drop.benefits.map((benefit) => <div key={`${drop.id}-${benefit.id || benefit.name}`} className="w-28 shrink-0 rounded-xl bg-muted p-2"><img className="aspect-square w-full rounded-lg object-contain" src={benefit.image_url} alt={benefit.name} loading="lazy" /><p className="mt-2 line-clamp-2 text-[11px] font-medium leading-snug">{benefit.name}</p><p className="mt-1 text-[10px] text-muted-foreground">{drop.is_free_badge && (drop.claimed || drop.earned) ? "Badge earned" : drop.claim_pending ? campaign.linked ? "Claim pending confirmation" : "Earned · link to receive" : drop.claimed ? "Claimed" : drop.earned ? campaign.linked ? "Earned · awaiting claim" : "Earned · link to receive" : `${drop.current_minutes}/${drop.required_minutes} min`}</p></div>))}</div>
+      <div className="scrollbar-theme mt-5 flex gap-2 overflow-x-auto pb-2">{campaign.drops.flatMap((drop) => drop.benefits.map((benefit) => <div key={`${drop.id}-${benefit.id || benefit.name}`} className="w-28 shrink-0 rounded-xl bg-muted p-2"><img className="aspect-square w-full rounded-lg object-contain" src={benefit.image_url} alt={benefit.name} loading="lazy" /><p className="mt-2 line-clamp-2 text-[11px] font-medium leading-snug">{benefit.name}</p><p className="mt-1 text-[10px] text-muted-foreground">{rewardProgress(drop, campaign)}</p></div>))}</div>
       {!badgesOnly && !campaign.linked && campaign.link_url && <a className="mt-4 inline-flex items-center gap-1.5 text-xs font-medium text-primary hover:underline" href={campaign.link_url} rel="noreferrer" target="_blank">Link to receive rewards<LinkSimpleIcon /></a>}
     </div>
   </article>
+}
+
+function rewardProgress(drop: Drop, campaign: Campaign) {
+  if (drop.repeat_times && drop.repeat_times > 1) {
+    if (drop.claimed || drop.earned) return "Reward earned"
+    if (drop.next_period_at) return `${drop.periods_done || 0}/${drop.repeat_times} days · next window pending`
+    const day = Math.min((drop.periods_done || 0) + 1, drop.repeat_times)
+    return `Day ${day}/${drop.repeat_times} · ${drop.current_minutes}/${drop.required_minutes} min`
+  }
+  return drop.is_free_badge && (drop.claimed || drop.earned) ? "Badge earned" : drop.claim_pending ? campaign.linked ? "Claim pending confirmation" : "Earned · link to receive" : drop.claimed ? "Claimed" : drop.earned ? campaign.linked ? "Earned · awaiting claim" : "Earned · link to receive" : `${drop.current_minutes}/${drop.required_minutes} min`
 }
 
 function Channels({ state, busy, onSelect }: { state: MinerState; busy: string; onSelect: (id: string) => void }) {
@@ -633,7 +643,7 @@ function Predictions({ predictions, draft, dirty, busy, onChange, onSave }: { pr
           <PredictionNumber label="Balance reserve" description="Points the engine must leave untouched." value={settings.reserve} min={0} max={10000000} onChange={(value) => change("reserve", value)} />
         </SettingsGroup>
         <SettingsGroup title="Decision rules" icon={<ListChecksIcon />}>
-          <PredictionNumber label="Minimum participants" description="Wait for enough viewers before trusting the crowd split." value={settings.min_users} min={2} max={1000000} onChange={(value) => change("min_users", value)} />
+          <PredictionNumber label="Minimum participants" description="Set 1 to place only the minimum stake on an empty outcome when exactly one viewer has predicted." value={settings.min_users} min={1} max={1000000} onChange={(value) => change("min_users", value)} />
           <PredictionNumber label="Minimum point pool" description="Ignore thin markets." value={settings.min_pool} min={0} max={1000000000} onChange={(value) => change("min_pool", value)} />
           <PredictionNumber label="Minimum conservative edge (%)" description="Required lower-bound edge over the current point pool." value={settings.edge_percent} min={0} max={100} step={0.5} onChange={(value) => change("edge_percent", value)} />
           <PredictionNumber label="Short prediction threshold (seconds)" description="Predictions at or below this length are evaluated near closing." value={settings.short_window_seconds} min={60} max={1800} onChange={(value) => change("short_window_seconds", value)} />

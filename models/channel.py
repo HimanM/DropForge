@@ -190,7 +190,7 @@ class Channel:
     __slots__ = (
         "_twitch", "_gui_channels", "id", "_login", "_display_name", "_spade_url",
         "_stream", "_pending_stream_up", "_watch_broadcast_id", "_watched_segments",
-        "_last_spade_sent", "acl_based"
+        "_last_spade_sent", "acl_based", "available_campaign_ids"
     )
 
     def __init__(
@@ -218,6 +218,7 @@ class Channel:
         # • if we're watching a non-based channel, a based channel going up triggers a switch
         # • not cleaned up unless they're streaming a game we haven't selected
         self.acl_based: bool = acl_based
+        self.available_campaign_ids: set[str] = set()
 
     @classmethod
     def from_acl(cls, twitch: Twitch, data: JsonType) -> Channel:
@@ -377,8 +378,14 @@ class Channel:
         Used for bulk-updates of channel statuses during reload.
         """
         if not channel_data["stream"]:
+            self.available_campaign_ids.clear()
             self._stream = None
             return
+        self.available_campaign_ids = {
+            str(campaign["id"])
+            for campaign in available_drops
+            if isinstance(campaign, dict) and campaign.get("id")
+        }
         stream = Stream.from_get_stream(self, channel_data)
         if not stream.drops_enabled:
             stream.drops_enabled = self._check_drops_enabled(available_drops)
@@ -414,6 +421,7 @@ class Channel:
         if self._display_name is None:
             self._display_name = channel_data["displayName"]
         if not channel_data["stream"]:
+            self.available_campaign_ids.clear()
             return None
         stream = Stream.from_get_stream(self, channel_data)
         if not stream.drops_enabled:
@@ -424,9 +432,15 @@ class Channel:
             except MinerException:
                 logger.log(CALL, f"AvailableDrops GQL call failed for channel: {self._login}")
             else:
-                stream.drops_enabled = self._check_drops_enabled(
+                offered = (
                     available_drops_campaigns["data"]["channel"]["viewerDropCampaigns"] or []
                 )
+                self.available_campaign_ids = {
+                    str(campaign["id"])
+                    for campaign in offered
+                    if isinstance(campaign, dict) and campaign.get("id")
+                }
+                stream.drops_enabled = self._check_drops_enabled(offered)
         return stream
 
     async def update_stream(self) -> bool:

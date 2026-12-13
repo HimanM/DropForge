@@ -27,6 +27,7 @@ from network.websocket import WebsocketPool
 from network.predictions import PredictionEngine
 from network.integrity import acquire_integrity_token
 from models.inventory import DropsCampaign
+from models.open_rewards import fetch_open_rewards
 from core.exceptions import (
     ExitRequest,
     GQLException,
@@ -672,6 +673,9 @@ class Twitch:
         self.inventory: list[DropsCampaign] = []
         self._drops: dict[str, TimedDrop] = {}
         self._campaigns: dict[str, DropsCampaign] = {}
+        self._open_reward_pending: dict[
+            str, tuple[tuple[bool, str, int, int], int, datetime]
+        ] = {}
         self._mnt_triggers: deque[datetime] = deque()
         # NOTE: GQL is pretty volatile and breaks everything if one runs into their rate limit.
         # Do not modify the default, safe values.
@@ -915,7 +919,7 @@ class Twitch:
                 # ensure the websocket is running
                 await self.websocket.start()
                 await self.fetch_inventory()
-                self.gui.set_games(set(campaign.game for campaign in self.inventory))
+                self.gui.set_games({game for campaign in self.inventory for game in campaign.games})
                 # Save state on every inventory fetch
                 self.save()
                 self.change_state(State.GAMES_UPDATE)
@@ -946,21 +950,18 @@ class Twitch:
                     )
                 )
                 for campaign in sorted_campaigns:
-                    game: Game = campaign.game
-                    if (
-                        game not in self.wanted_games  # isn't already there
-                        # and isn't excluded by list or priority mode
-                        and game.name not in exclude
-                        and (
-                            self.badge_farming
-                            or not priority_only
-                            or game.name in priority
-                        )
-                        # and can be progressed within the next hour
-                        and campaign.can_earn_within(next_hour)
-                    ):
-                        # non-excluded games with no priority are placed last, below priority ones
-                        self.wanted_games.append(game)
+                    for game in campaign.games:
+                        if (
+                            game not in self.wanted_games
+                            and game.name not in exclude
+                            and (
+                                self.badge_farming
+                                or not priority_only
+                                or game.name in priority
+                            )
+                            and campaign.can_earn_within(next_hour)
+                        ):
+                            self.wanted_games.append(game)
                 if self.badge_farming:
                     if self.wanted_games:
                         names = [game.name for game in self.wanted_games]
@@ -1035,28 +1036,42 @@ class Twitch:
                 # gather and add ACL channels from campaigns
                 # NOTE: we consider only campaigns that can be progressed
                 # NOTE: we use another set so that we can set them online separately
-                no_acl: set[Game] = set()
+                no_acl: dict[Game, bool] = {}
+                offer_check_games: set[Game] = set()
                 acl_channels: set[Channel] = set()
                 next_hour = datetime.now(timezone.utc) + timedelta(hours=1)
                 for campaign in self.inventory:
                     if (
-                        campaign.game in self.wanted_games
+                        any(game in self.wanted_games for game in campaign.games)
                         and campaign.can_earn_within(next_hour)
                     ):
                         if campaign.allowed_channels:
                             acl_channels.update(campaign.allowed_channels)
                         else:
-                            no_acl.add(campaign.game)
+                            for game in campaign.games:
+                                if game not in self.wanted_games:
+                                    continue
+                                no_acl[game] = no_acl.get(game, True) and bool(
+                                    campaign.requires_drops_enabled
+                                )
+                                if campaign.requires_offer_check:
+                                    offer_check_games.add(game)
                 # remove all ACL channels that already exist from the other set
                 acl_channels.difference_update(new_channels)
                 # use the other set to set them online if possible
                 await self.bulk_check_online(acl_channels)
                 # finally, add them as new channels
                 new_channels.update(acl_channels)
-                for game in no_acl:
+                offer_candidates: set[Channel] = set()
+                for game, drops_enabled in no_acl.items():
                     # for every campaign without an ACL, for it's game,
                     # add a list of live channels with drops enabled
-                    new_channels.update(await self.get_live_streams(game, drops_enabled=True))
+                    found = set(await self.get_live_streams(game, drops_enabled=drops_enabled))
+                    new_channels.update(found)
+                    if game in offer_check_games:
+                        offer_candidates.update(found)
+                if offer_candidates:
+                    await self.bulk_check_online(offer_candidates, check_available=True)
                 new_channels.update(await self.get_streamer_channels())
                 # sort them descending by viewers, by priority and by game priority
                 # NOTE: Viewers sort also ensures ONLINE channels are sorted to the top
@@ -1163,6 +1178,8 @@ class Twitch:
                 self.change_state(State.CHANNEL_SWITCH)
                 del (
                     no_acl,
+                    offer_check_games,
+                    offer_candidates,
                     acl_channels,
                     new_channels,
                     to_add_topics,
@@ -1415,7 +1432,7 @@ class Twitch:
                 and (
                     # limit watching to the games the user wants
                     channel.game is not None
-                    and channel.drops_enabled
+                    and (channel.drops_enabled or not campaign.requires_drops_enabled)
                     and channel.game in self.wanted_games
                     # let the campaign ignore all channel-related checks
                     or campaign.game.is_special()
@@ -1701,12 +1718,13 @@ class Twitch:
     async def process_notifications(self, user_id: int, message: JsonType):
         if message["type"] == "create-notification":
             data: JsonType = message["data"]["notification"]
-            if data["type"] in (
+            notification_type = str(data.get("type") or "")
+            if notification_type in (
                 "user_drop_reward_reminder_notification",  # drop confirmation
                 "quests_viewer_reward_campaign_earned_emote",  # emote confirmation
                 # Badge completion is confirmed from watch progress until Twitch exposes
                 # a stable badge notification shape.
-            ):
+            ) or notification_type.startswith("quests_viewer_reward_campaign_earned_"):
                 self.change_state(State.INVENTORY_FETCH)
                 try:
                     await self.gql_request(
@@ -2047,6 +2065,15 @@ class Twitch:
             DropsCampaign(self, campaign_data, claimed_benefits)
             for campaign_data in inventory_data.values()
         ]
+        if getattr(self.settings, "auto_farm_badges", False):
+            try:
+                open_rewards = await fetch_open_rewards(self)
+            except (GQLException, MinerException, ValueError, KeyError, TypeError) as exc:
+                logger.warning("Open Reward Campaign discovery failed: %s", exc)
+            else:
+                campaigns.extend(open_rewards)
+                if open_rewards:
+                    self.print(f"Loaded {len(open_rewards)} Open Reward watch campaign(s).")
         campaigns.sort(key=lambda c: c.active, reverse=True)
         campaigns.sort(key=lambda c: c.upcoming and c.starts_at or c.ends_at)
         campaigns.sort(key=lambda c: c.eligible, reverse=True)
@@ -2173,7 +2200,9 @@ class Twitch:
         await self.bulk_check_online(channels)
         return channels
 
-    async def bulk_check_online(self, channels: abc.Iterable[Channel]):
+    async def bulk_check_online(
+        self, channels: abc.Iterable[Channel], *, check_available: bool = False
+    ):
         """
         Utilize batch GQL requests to check ONLINE status for a lot of channels at once.
         Also handles the drops_enabled check (if enabled).
@@ -2202,7 +2231,7 @@ class Twitch:
             raise
         # for all channels with an active stream, check the available drops as well
         acl_available_drops_map: dict[int, list[JsonType]] = {}
-        if self.settings.available_drops_check:
+        if self.settings.available_drops_check or check_available:
             available_gql_ops: list[GQLOperation] = [
                 GQL_QUERIES["AvailableDrops"].with_variables({"channelID": str(channel_id)})
                 for channel_id, channel_data in acl_streams_map.items()

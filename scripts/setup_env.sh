@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
 
-dirpath=$(dirname "$(readlink -f "$0")")
+script_dir=$(dirname "$(readlink -f "$0")")
+dirpath=$(dirname "$script_dir")
 
 # Check if git is installed
 if ! command -v git &> /dev/null; then

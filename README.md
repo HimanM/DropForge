@@ -39,6 +39,7 @@ DropForge discovers eligible Twitch campaigns, selects a live channel, advances 
 - [Uninstall](#uninstall)
 - [Run from source](#run-from-source)
 - [Build and deployment](#build-and-deployment)
+- [Repository layout](#repository-layout)
 - [Credits](#credits)
 
 ## Features
@@ -426,7 +427,21 @@ For the portable Windows CLI, install `requirements-tui.txt` and run `python tdm
 
 ## Build and deployment
 
-GitHub Actions builds the Windows and macOS GUI, Linux GUI and AppImage packages for `x86_64` and `aarch64`, terminal binaries, install script artifact, and the GHCR image. See [DEPLOY.md](DEPLOY.md) for source-build prerequisites and packaging details.
+GitHub Actions builds the Windows and macOS GUI, Linux GUI and AppImage packages for `x86_64` and `aarch64`, terminal binaries, install script artifact, and the GHCR image. See the [deployment guide](docs/DEPLOY.md) for source-build prerequisites and packaging details.
+
+## Repository layout
+
+| Path | Purpose |
+| --- | --- |
+| `core/`, `models/`, `network/` | Shared miner engine and Twitch integration |
+| `gui/`, `tui/`, `web/` | Desktop, terminal, and web frontends |
+| `scripts/` | Installer and developer build/setup helpers |
+| `packaging/` | PyInstaller build specifications |
+| `docs/` | Deployment and bundled user documentation |
+| `docker/`, `appimage/` | Container and AppImage packaging support |
+| `tests/` | Automated regression tests |
+
+Runtime entrypoints, dependency files, Docker files, the license, and this README intentionally remain at the repository root so standard install and build commands keep working.
 
 ## Credits
 

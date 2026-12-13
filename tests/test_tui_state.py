@@ -1,4 +1,5 @@
 import unittest
+from datetime import datetime, timedelta, timezone
 
 from tui.state import (
     ChannelSnapshot,
@@ -6,6 +7,7 @@ from tui.state import (
     TUIState,
     clamp_progress,
     format_percent,
+    prediction_timing,
 )
 
 
@@ -50,6 +52,19 @@ class TUIStateTests(unittest.TestCase):
         )
 
         self.assertEqual(channel.row, ("Streamer", "ONLINE", "Game", "yes", "123", "no"))
+
+    def test_active_prediction_shows_bet_and_close_countdowns(self) -> None:
+        now = datetime(2026, 12, 12, tzinfo=timezone.utc)
+        prediction = {
+            "status": "ACTIVE",
+            "scheduled_at": (now + timedelta(seconds=12)).isoformat(),
+            "closes_at": (now + timedelta(seconds=30)).isoformat(),
+        }
+
+        self.assertEqual(
+            prediction_timing(prediction, will_bet=True, now=now),
+            "Bet in 12s · closes in 30s",
+        )
 
 
 if __name__ == "__main__":

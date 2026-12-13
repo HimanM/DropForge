@@ -9,7 +9,8 @@ from collections import abc
 from traceback import format_exc
 from typing import Any, TypeAlias, TYPE_CHECKING
 
-SELF_PATH = str(Path(".").resolve())
+PROJECT_ROOT = Path(SPECPATH).resolve().parent
+SELF_PATH = str(PROJECT_ROOT)
 if SELF_PATH not in sys.path:
     sys.path.insert(0, SELF_PATH)
 
@@ -37,11 +38,11 @@ app_name: str = "DropForge"
 # (source_path, dest_path, required)
 to_add: list[tuple[Path, str, bool]] = [
     # icon files
-    (Path("icons/dropforge.ico"), "./icons", True),
-    (Path("icons/dropforge-active.ico"), "./icons", True),
-    (Path("icons/dropforge-idle.ico"), "./icons", True),
-    (Path("icons/dropforge-error.ico"), "./icons", True),
-    (Path("icons/dropforge-maintenance.ico"), "./icons", True),
+    (PROJECT_ROOT / "icons/dropforge.ico", "./icons", True),
+    (PROJECT_ROOT / "icons/dropforge-active.ico", "./icons", True),
+    (PROJECT_ROOT / "icons/dropforge-idle.ico", "./icons", True),
+    (PROJECT_ROOT / "icons/dropforge-error.ico", "./icons", True),
+    (PROJECT_ROOT / "icons/dropforge-maintenance.ico", "./icons", True),
     # SeleniumWire HTTPS/SSL cert file and key
     (Path(SITE_PACKAGES_PATH, "seleniumwire/ca.crt"), "./seleniumwire", False),
     (Path(SITE_PACKAGES_PATH, "seleniumwire/ca.key"), "./seleniumwire", False),
@@ -92,7 +93,7 @@ if sys.platform == "linux":
     }
 
 a = Analysis(
-    ["main.py"],
+    [str(PROJECT_ROOT / "main.py")],
     datas=datas,
     binaries=binaries,
     hooksconfig=hooksconfig,
@@ -128,7 +129,7 @@ try:
         console=console,
         optimize=optimize,
         exclude_binaries=one_dir,
-        icon="icons/dropforge.ico",
+        icon=str(PROJECT_ROOT / "icons/dropforge.ico"),
     )
 except PermissionError as exc:
     exc_text: str = format_exc()
@@ -149,6 +150,6 @@ if sys.platform == "darwin":
     app = BUNDLE(
         source,
         name=f'{app_name}.app',
-        icon="icons/dropforge.ico",
+        icon=str(PROJECT_ROOT / "icons/dropforge.ico"),
         bundle_identifier='io.github.himanm.dropforge',
     )

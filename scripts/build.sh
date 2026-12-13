@@ -1,11 +1,13 @@
 #!/usr/bin/env bash
 
-dirpath=$(dirname "$(readlink -f "$0")")
+script_dir=$(dirname "$(readlink -f "$0")")
+dirpath=$(dirname "$script_dir")
+cd "$dirpath" || exit 1
 
 # Check if the virtual environment exists
 if [ ! -d "$dirpath/env" ]; then
     echo
-    echo "No virtual environment found! Run setup_env.sh to set it up first."
+    echo "No virtual environment found! Run scripts/setup_env.sh to set it up first."
     echo
     [ "$1" != "--nopause" ] && read -p "Press any key to continue..."
     exit 1
@@ -28,7 +30,7 @@ fi
 # Run PyInstaller with the specified build spec file
 echo
 echo "Building..."
-"$dirpath/env/bin/pyinstaller" "$dirpath/build.spec"
+"$dirpath/env/bin/pyinstaller" "$dirpath/packaging/build.spec"
 if [ $? -ne 0 ]; then
     echo
     echo "PyInstaller build failed."

@@ -6,12 +6,12 @@ on:
       - "main"
     paths-ignore:
       - 'README.md'
-      - 'manual.txt'
+      - 'docs/manual.txt'
       - 'LICENSE'
   pull_request:
     paths-ignore:
       - 'README.md'
-      - 'manual.txt'
+      - 'docs/manual.txt'
       - 'LICENSE'
   workflow_dispatch:
 
@@ -63,10 +63,11 @@ jobs:
           python3 -m unittest discover -s tests -p "test_channel_watch.py" -v
           python3 -m unittest discover -s tests -p "test_streamer_priority.py" -v
           python3 -m unittest discover -s tests -p "test_predictions.py" -v
+          python3 -m unittest discover -s tests -p "test_open_rewards.py" -v
 
       - name: Compile TUI modules
         run: |
-          python3 -m compileall -q tui tdminer.py network/twitch.py core/utils.py
+          python3 -m compileall -q tui tdminer.py network/twitch.py models/open_rewards.py core/utils.py
 
   web:
     name: Linux Web UI
@@ -169,14 +170,14 @@ jobs:
 
       - name: Create portable executable
         run: |
-          pyinstaller build.spec
+          pyinstaller packaging/build.spec
 
       - name: Create release folder
         run: |
           $FolderName = 'DropForge'
           New-Item $FolderName -ItemType Directory
           Copy-Item dist\*.exe $FolderName
-          Copy-Item manual.txt $FolderName
+          Copy-Item docs\manual.txt $FolderName
           Compress-Archive -Path $FolderName -DestinationPath DropForge.Windows.zip
 
       - name: Upload build artifact
@@ -221,14 +222,14 @@ jobs:
 
       - name: Create portable executable
         run: |
-          pyinstaller build.spec --noconfirm
+          pyinstaller packaging/build.spec --noconfirm
 
       - name: Create release folder and Zip
         run: |
           FOLDER="DropForge"
           mkdir -p "$FOLDER"
           cp -r "dist/DropForge.app" "$FOLDER/"
-          cp manual.txt "$FOLDER/"
+          cp docs/manual.txt "$FOLDER/"
           zip -r DropForge.MacOS.zip "$FOLDER"
 
       - name: Upload build artifact
@@ -260,7 +261,7 @@ jobs:
 
       - name: Create tdminer executable
         run: |
-          pyinstaller build_tui.spec --noconfirm
+          pyinstaller packaging/build_tui.spec --noconfirm
 
       - name: Create TUI release archive
         run: |
@@ -305,7 +306,7 @@ jobs:
 
       - name: Create tdminer executable
         run: |
-          pyinstaller build_tui.spec --noconfirm
+          pyinstaller packaging/build_tui.spec --noconfirm
 
       - name: Create TUI release archive
         run: |
@@ -383,7 +384,7 @@ jobs:
 
       - name: Create portable executable
         run: |
-          LD_LIBRARY_PATH=/tmp/libXft/lib xvfb-run --auto-servernum pyinstaller build.spec
+          LD_LIBRARY_PATH=/tmp/libXft/lib xvfb-run --auto-servernum pyinstaller packaging/build.spec
 
       - name: Show PyInstaller warnings
         run: |
@@ -393,7 +394,7 @@ jobs:
         run: |
           folder='DropForge'
           mkdir "${folder}"
-          cp manual.txt dist/* "${folder}"
+          cp docs/manual.txt dist/* "${folder}"
           7z a 'DropForge.Linux.PyInstaller-${{matrix.arch}}.zip' "${folder}"
 
       - name: Upload build artifact
@@ -458,7 +459,7 @@ jobs:
         run: |
           folder='DropForge'
           mkdir "${folder}"
-          cp *.AppImage manual.txt "${folder}"
+          cp *.AppImage docs/manual.txt "${folder}"
           7z a 'DropForge.Linux.AppImage-${{matrix.arch}}.zip' "${folder}"
 
       - name: Upload build artifact

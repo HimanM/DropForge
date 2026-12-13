@@ -155,6 +155,7 @@ class WebManager(TUIManager):
     def _drop(drop: TimedDrop) -> dict[str, Any]:
         receipts = getattr(drop.campaign._twitch, "pending_claims", None)
         pending = receipts is not None and receipts.pending(drop)
+        open_reward = hasattr(drop, "group_id")
         return {
             "id": drop.id,
             "name": drop.name,
@@ -163,7 +164,14 @@ class WebManager(TUIManager):
             "required_minutes": drop.required_minutes,
             "claimed": drop.is_claimed and not pending,
             "claim_pending": pending,
-            "earned": drop.is_earned,
+            "earned": drop.is_claimed if open_reward else drop.is_earned,
+            "period_complete": drop.is_earned if open_reward else None,
+            "periods_done": getattr(drop, "periods_done", None),
+            "repeat_times": getattr(drop, "repeat_times", None),
+            "next_period_at": (
+                drop.waiting_until.isoformat()
+                if open_reward and drop.waiting_until is not None else None
+            ),
             "is_free_badge": drop.is_free_badge,
             "claimable": drop.can_claim,
             "starts": drop.starts_at.isoformat(),
@@ -183,6 +191,10 @@ class WebManager(TUIManager):
                     **(asdict(summary) if summary is not None else {}),
                     "linked": campaign.linked,
                     "eligible": campaign.eligible,
+                    "categories": [
+                        game.name
+                        for game in getattr(campaign, "games", (campaign.game,))
+                    ],
                     "category_image_url": str(campaign.image_url),
                     "link_url": campaign.link_url,
                     "drops": [self._drop(drop) for drop in campaign.drops],

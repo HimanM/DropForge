@@ -17,6 +17,10 @@ export type Drop = {
   claimed: boolean
   claim_pending?: boolean
   earned: boolean
+  period_complete?: boolean | null
+  periods_done?: number | null
+  repeat_times?: number | null
+  next_period_at?: string | null
   is_free_badge: boolean
   claimable: boolean
   starts: string
@@ -28,6 +32,7 @@ export type Campaign = {
   id: string
   name: string
   game: string
+  categories?: string[]
   status: string
   linked: boolean
   eligible: boolean

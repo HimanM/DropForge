@@ -1,13 +1,13 @@
 @echo off
 
-REM Get the directory path of the script
-set "dirpath=%~dp0"
-if "%dirpath:~-1%" == "\" set "dirpath=%dirpath:~0,-1%"
+REM Resolve the repository root from scripts\.
+for %%I in ("%~dp0..") do set "dirpath=%%~fI"
+pushd "%dirpath%"
 
 REM Check if the virtual environment exists
 if not exist "%dirpath%\env" (
     echo:
-    echo No virtual environment found! Run setup_env.bat to set it up first.
+    echo No virtual environment found! Run scripts\setup_env.bat to set it up first.
     echo:
     if not "%~1"=="--nopause" pause
     exit /b 1
@@ -36,7 +36,7 @@ if not exist "%dirpath%\env\scripts\pyinstaller.exe" (
 
 REM Run PyInstaller with the specified build spec file
 echo Building...
-"%dirpath%\env\scripts\pyinstaller" "%dirpath%\build.spec"
+"%dirpath%\env\scripts\pyinstaller" "%dirpath%\packaging\build.spec"
 if errorlevel 1 (
     echo:
     echo PyInstaller build failed.
@@ -48,4 +48,5 @@ if errorlevel 1 (
 echo:
 echo Build completed successfully.
 echo:
+popd
 if not "%~1"=="--nopause" pause
