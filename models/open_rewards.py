@@ -1,11 +1,11 @@
 from __future__ import annotations
 
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 from typing import TYPE_CHECKING, Any
 
 from core.constants import State, URLType
 from core.utils import Game, timestamp
-from models.inventory import DropsCampaign, TimedDrop
+from models.inventory import BaseDrop, DropsCampaign, TimedDrop
 
 if TYPE_CHECKING:
     from models.channel import Channel
@@ -26,6 +26,7 @@ OPEN_REWARD_PROGRESS_QUERY = {
     "operationName": "QuestProgress",
     "query": "query QuestProgress { currentUser { inventory { "
     "viewerRewardDropCampaignsInProgress { id rewardGroups { id name "
+    "track lane "
     "progressCriteria { repeatableConfig { repeatableTimes resetIntervalSeconds } } "
     "self { status currentMinutesWatched currentSubs grantCount nextEligibleAt "
     "currentWindow { expiresAt } } rewards { id dropDetail { badge { setID version "
@@ -36,7 +37,8 @@ OPEN_REWARD_PROGRESS_QUERY = {
 OPEN_REWARD_TRACKS_QUERY = (
     "query QuestTracks($id: ID!) { dropsCampaign(id: $id) { id rewardGroups { "
     "id track lane progressCriteria { repeatableConfig { repeatableTimes "
-    "resetIntervalSeconds } } } } }"
+    "resetIntervalSeconds } } rewards { id dropDetail { badge { setID version "
+    "title imageURL } } } } } }"
 )
 
 OPEN_REWARD_SELECTIONS_QUERY = (
@@ -70,6 +72,7 @@ class OpenRewardDrop(TimedDrop):
         group: dict[str, Any],
         progress: dict[str, Any],
         user_id: str,
+        reward_badges: dict[str, dict[str, Any]],
     ) -> None:
         requirements = group.get("unlockRequirements") or {}
         rewards = group.get("rewards") or []
@@ -81,13 +84,13 @@ class OpenRewardDrop(TimedDrop):
         benefits = []
         for reward in rewards:
             reward_id = str(reward.get("id") or "")
-            badge = progress_rewards.get(reward_id, {})
+            badge = progress_rewards.get(reward_id) or reward_badges.get(reward_id, {})
             image = badge.get("imageURL") or (reward.get("thumbnailImage") or {}).get("image1xURL")
             benefits.append({
                 "benefit": {
                     "id": reward_id,
                     "name": badge.get("title") or reward.get("name") or campaign.name,
-                    "distributionType": "BADGE",
+                    "distributionType": "BADGE" if badge else "UNKNOWN",
                     "imageAssetURL": image or str(campaign.image_url),
                 }
             })
@@ -96,6 +99,7 @@ class OpenRewardDrop(TimedDrop):
         self.repeat_times = max(1, int(repeat.get("repeatableTimes") or 1))
         me = progress.get("self") or {}
         self.status = str(me.get("status") or "NOT_STARTED").upper()
+        self.verified = bool(progress)
         self.group_id = str(group["id"])
         self.grant_count = max(0, int(me.get("grantCount") or 0))
         self.next_eligible_at = _time(me.get("nextEligibleAt"))
@@ -130,10 +134,44 @@ class OpenRewardDrop(TimedDrop):
             },
         }
         super().__init__(campaign, data, {})
+        self.verification_until: datetime | None = None
+        pending = self._twitch._open_reward_pending.get(self.id)
+        if pending is not None:
+            baseline, attempts, next_check = pending
+            signature = self.progress_signature
+            if signature != baseline:
+                self._twitch._open_reward_pending.pop(self.id, None)
+            else:
+                now = datetime.now(timezone.utc)
+                if next_check <= now:
+                    attempts += 1
+                    next_check = now + timedelta(
+                        minutes=min(5 * 2 ** (attempts - 1), 60)
+                    )
+                    self._twitch._open_reward_pending[self.id] = (
+                        baseline, attempts, next_check
+                    )
+                self.verification_until = next_check
+
+    @property
+    def progress_signature(self) -> tuple[bool, str, int, int]:
+        return self.verified, self.status, self.real_current_minutes, self.grant_count
 
     @property
     def is_free_badge(self) -> bool:
-        return True
+        return super().is_free_badge
+
+    def _base_earn_conditions(self) -> bool:
+        return (
+            BaseDrop._base_earn_conditions(self)
+            and self.required_minutes > 0
+            and not self.is_earned
+            and (
+                not getattr(self._twitch.settings, "skip_unfinishable_drops", False)
+                or self.can_finish
+            )
+            and self._twitch.badge_farming
+        )
 
     @property
     def current_minutes(self) -> int:
@@ -163,6 +201,8 @@ class OpenRewardDrop(TimedDrop):
     @property
     def waiting_until(self) -> datetime | None:
         now = datetime.now(timezone.utc)
+        if self.verification_until is not None and self.verification_until > now:
+            return self.verification_until
         if self.next_eligible_at is not None and self.next_eligible_at > now:
             return self.next_eligible_at
         if (
@@ -179,11 +219,21 @@ class OpenRewardDrop(TimedDrop):
             return False
         self.extra_current_minutes += 1
         self._on_state_changed()
-        if self.current_minutes >= self.required_minutes:
-            self._twitch.print(
-                f"Open Reward watch period completed: {self.name} "
-                f"({self.periods_done + 1}/{self.repeat_times})"
+        if not self.verified or self.current_minutes >= self.required_minutes:
+            self.verification_until = datetime.now(timezone.utc) + timedelta(minutes=1)
+            self._twitch._open_reward_pending[self.id] = (
+                self.progress_signature, 0, self.verification_until
             )
+            if self.verified:
+                self._twitch.print(
+                    f"Open Reward watch estimate reached for {self.name}; "
+                    "waiting for Twitch confirmation."
+                )
+            else:
+                self._twitch.print(
+                    f"Checking Open Reward eligibility for {self.name}; "
+                    "waiting for Twitch confirmation."
+                )
             self._twitch.change_state(State.INVENTORY_FETCH)
         return False
 
@@ -203,6 +253,7 @@ class OpenRewardCampaign(DropsCampaign):
         group: dict[str, Any],
         progress: dict[str, Any],
         user_id: str,
+        reward_badges: dict[str, dict[str, Any]],
     ) -> None:
         self._twitch = twitch
         self.quest_id = str(quest["id"])
@@ -232,7 +283,7 @@ class OpenRewardCampaign(DropsCampaign):
             raw_game = next(iter(group.get("categories") or []), quest.get("game") or {})
             image = raw_game.get("boxArtURL")
         self.image_url = URLType(str(image or "").replace("{width}x{height}", "285x380"))
-        drop = OpenRewardDrop(self, group, progress, user_id)
+        drop = OpenRewardDrop(self, group, progress, user_id, reward_badges)
         self.timed_drops = {drop.id: drop}
 
     @property
@@ -245,11 +296,11 @@ class OpenRewardCampaign(DropsCampaign):
 
     @property
     def has_badge_or_emote(self) -> bool:
-        return True
+        return any(benefit.type.is_badge_or_emote() for benefit in self.drop.benefits)
 
     @property
     def has_free_badge(self) -> bool:
-        return True
+        return self.drop.is_free_badge
 
     @property
     def time_triggers(self) -> set[datetime]:
@@ -259,6 +310,7 @@ class OpenRewardCampaign(DropsCampaign):
                 self.ends_at,
                 self.drop.next_eligible_at,
                 self.drop.window_ends_at,
+                self.drop.verification_until,
             ) if value is not None
         }
 
@@ -329,6 +381,8 @@ def parse_open_rewards(
     progress_response: dict[str, Any],
     group_lanes: dict[str, tuple[str, str]] | None = None,
     selected_lanes: dict[str, str] | None = None,
+    completed_campaign_ids: set[str] | None = None,
+    reward_badges: dict[str, dict[str, Any]] | None = None,
 ) -> list[OpenRewardCampaign]:
     available = (available_response.get("data") or {}).get("rewardCampaignsAvailableToUser")
     user = (progress_response.get("data") or {}).get("currentUser") or {}
@@ -337,13 +391,27 @@ def parse_open_rewards(
         raise ValueError("Twitch did not return Open Reward Campaign data.")
 
     progress: dict[str, dict[str, Any]] = {}
-    for campaign in inventory.get("viewerRewardDropCampaignsInProgress") or []:
+    progress_campaigns = inventory.get("viewerRewardDropCampaignsInProgress") or []
+    for campaign in progress_campaigns:
         for group in campaign.get("rewardGroups") or []:
             if group.get("id"):
                 progress[str(group["id"])] = {**group, "campaign_id": campaign.get("id")}
 
     group_lanes = group_lanes or {}
     selected_lanes = selected_lanes or {}
+    completed_campaign_ids = completed_campaign_ids or set()
+    reward_badges = reward_badges or {}
+    gated_reward_names = {
+        str(reward["name"]).casefold()
+        for quest in available
+        for group in quest.get("rewardGroups") or []
+        if any(
+            int((group.get("unlockRequirements") or {}).get(key) or 0)
+            for key in ("subsGoal", "turboSubsGoal", "eventTriggerGoal")
+        )
+        for reward in group.get("rewards") or []
+        if reward.get("name")
+    }
     lane_counts: dict[str, set[str]] = {}
     for track, lane in group_lanes.values():
         lane_counts.setdefault(track, set()).add(lane)
@@ -352,6 +420,14 @@ def parse_open_rewards(
     now = datetime.now(timezone.utc)
     campaigns: list[OpenRewardCampaign] = []
     for quest in available:
+        quest_id = str(quest.get("id") or "")
+        group_ids = {
+            str(group.get("id"))
+            for group in quest.get("rewardGroups") or []
+            if group.get("id")
+        }
+        if quest_id in completed_campaign_ids and not group_ids.intersection(progress):
+            continue
         starts = _time(quest.get("startsAt"))
         ends = _time(quest.get("endsAt"))
         if starts is None or ends is None or ends <= now:
@@ -370,12 +446,30 @@ def parse_open_rewards(
                 int(needs.get(key) or 0)
                 for key in ("subsGoal", "turboSubsGoal", "eventTriggerGoal")
             )
+            reward_names = {
+                str(reward["name"]).casefold()
+                for reward in group.get("rewards") or []
+                if reward.get("name")
+            }
             categories = group.get("categories") or ([quest.get("game")] if quest.get("game") else [])
-            if int(needs.get("minuteWatchedGoal") or 0) <= 0 or required_subs or not categories:
+            if (
+                int(needs.get("minuteWatchedGoal") or 0) <= 0
+                or required_subs
+                or not categories
+                or (
+                    group_id not in progress
+                    and not reward_names.isdisjoint(gated_reward_names)
+                )
+            ):
                 continue
             try:
                 item = OpenRewardCampaign(
-                    twitch, quest, group, progress.get(group_id, {}), user_id
+                    twitch,
+                    quest,
+                    group,
+                    progress.get(group_id, {}),
+                    user_id,
+                    reward_badges,
                 )
             except (KeyError, TypeError, ValueError):
                 continue
@@ -396,15 +490,12 @@ async def fetch_open_rewards(twitch: Twitch) -> list[OpenRewardCampaign]:
         if group.get("id")
     }
     tracked_quests = [
-        quest
-        for quest in available_quests
-        if any(
-            progress_groups.get(str(group.get("id")), {}).get("track")
-            for group in quest.get("rewardGroups") or []
-        )
+        quest for quest in available_quests
+        if quest.get("id") and quest.get("rewardGroups")
     ]
     group_lanes: dict[str, tuple[str, str]] = {}
     selected_lanes: dict[str, str] = {}
+    reward_badges: dict[str, dict[str, Any]] = {}
     if tracked_quests:
         operations = [
             {
@@ -422,6 +513,10 @@ async def fetch_open_rewards(twitch: Twitch) -> list[OpenRewardCampaign]:
                     group_lanes[str(group["id"])] = (
                         str(group["track"]), str(group["lane"])
                     )
+                for reward in group.get("rewards") or []:
+                    badge = ((reward.get("dropDetail") or {}).get("badge") or {})
+                    if reward.get("id") and badge:
+                        reward_badges[str(reward["id"])] = badge
         choices = {
             track
             for track, _lane in group_lanes.values()
@@ -439,4 +534,17 @@ async def fetch_open_rewards(twitch: Twitch) -> list[OpenRewardCampaign]:
             for group in progress_groups.values():
                 if group.get("track") and group.get("lane") and (group.get("self") or {}).get("status"):
                     selected_lanes.setdefault(str(group["track"]), str(group["lane"]))
-    return parse_open_rewards(twitch, available, progress, group_lanes, selected_lanes)
+    completed_campaign_ids = {
+        str(campaign.get("id"))
+        for campaign in inventory.get("completedRewardCampaigns") or []
+        if campaign.get("id")
+    }
+    return parse_open_rewards(
+        twitch,
+        available,
+        progress,
+        group_lanes,
+        selected_lanes,
+        completed_campaign_ids,
+        reward_badges,
+    )

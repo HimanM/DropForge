@@ -1,9 +1,10 @@
 import unittest
 from datetime import datetime, timedelta, timezone
 from types import SimpleNamespace
-from unittest.mock import Mock
+from unittest.mock import AsyncMock, Mock
 
-from models.open_rewards import parse_open_rewards
+from core.constants import State
+from models.open_rewards import fetch_open_rewards, parse_open_rewards
 
 
 class OpenRewardTests(unittest.TestCase):
@@ -16,6 +17,7 @@ class OpenRewardTests(unittest.TestCase):
                 skip_unfinishable_drops=False,
             ),
             _auth_state=SimpleNamespace(user_id=42),
+            _open_reward_pending={},
             gui=SimpleNamespace(inv=SimpleNamespace(update_drop=Mock())),
             print=Mock(),
             change_state=Mock(),
@@ -148,6 +150,98 @@ class OpenRewardTests(unittest.TestCase):
 
         self.assertEqual(parse_open_rewards(self.twitch, *self.responses()), [])
 
+    def test_non_badge_watch_reward_is_not_labeled_as_a_badge(self) -> None:
+        available, progress = self.responses()
+        reward = progress["data"]["currentUser"]["inventory"][
+            "viewerRewardDropCampaignsInProgress"
+        ][0]["rewardGroups"][0]["rewards"][0]
+        reward["dropDetail"] = None
+
+        campaign = parse_open_rewards(self.twitch, available, progress)[0]
+
+        self.assertFalse(campaign.has_free_badge)
+        self.assertTrue(campaign.can_earn())
+
+    def test_completed_campaign_without_active_progress_is_not_farmed_again(self) -> None:
+        available, progress = self.responses()
+        progress["data"]["currentUser"]["inventory"][
+            "viewerRewardDropCampaignsInProgress"
+        ] = []
+        self.assertEqual(
+            parse_open_rewards(
+                self.twitch,
+                available,
+                progress,
+                completed_campaign_ids={"quest-1"},
+            ),
+            [],
+        )
+
+    def test_repeatable_completed_day_keeps_active_campaign(self) -> None:
+        campaigns = parse_open_rewards(
+            self.twitch,
+            *self.responses(),
+            completed_campaign_ids={"quest-1"},
+        )
+
+        self.assertEqual(len(campaigns), 1)
+
+    def test_local_completion_waits_for_server_confirmation(self) -> None:
+        campaign = parse_open_rewards(self.twitch, *self.responses())[0]
+        drop = campaign.drop
+        drop.real_current_minutes = 0
+        drop.extra_current_minutes = drop.required_minutes - 1
+        channel = SimpleNamespace(
+            online=True,
+            game=campaign.game,
+            available_campaign_ids=set(),
+        )
+
+        drop._bump_minutes(channel)
+
+        self.assertIn(drop.id, self.twitch._open_reward_pending)
+        self.assertIsNotNone(drop.waiting_until)
+        self.assertIn("waiting for Twitch confirmation", self.twitch.print.call_args.args[0])
+        self.twitch.change_state.assert_called_with(State.INVENTORY_FETCH)
+
+    def test_untracked_group_is_probed_for_one_minute_then_paused(self) -> None:
+        available, progress = self.responses()
+        progress["data"]["currentUser"]["inventory"][
+            "viewerRewardDropCampaignsInProgress"
+        ] = []
+        campaign = parse_open_rewards(self.twitch, available, progress)[0]
+        channel = SimpleNamespace(
+            online=True,
+            game=campaign.game,
+            available_campaign_ids=set(),
+        )
+
+        campaign.drop._bump_minutes(channel)
+
+        self.assertEqual(campaign.drop.extra_current_minutes, 1)
+        self.assertIsNotNone(campaign.drop.waiting_until)
+        self.assertIn("Checking Open Reward eligibility", self.twitch.print.call_args.args[0])
+        self.twitch.change_state.assert_called_with(State.INVENTORY_FETCH)
+
+    def test_untracked_watch_group_matching_paid_reward_is_locked(self) -> None:
+        available, progress = self.responses()
+        progress["data"]["currentUser"]["inventory"][
+            "viewerRewardDropCampaignsInProgress"
+        ] = []
+        paid_group = {
+            **self.quest["rewardGroups"][0],
+            "id": "paid-group",
+            "unlockRequirements": {
+                "minuteWatchedGoal": 0,
+                "subsGoal": 1,
+                "turboSubsGoal": 0,
+                "eventTriggerGoal": 0,
+            },
+        }
+        self.quest["rewardGroups"].append(paid_group)
+
+        self.assertEqual(parse_open_rewards(self.twitch, available, progress), [])
+
     def test_only_the_selected_reward_lane_is_farmed(self) -> None:
         second = {
             **self.quest["rewardGroups"][0],
@@ -172,6 +266,76 @@ class OpenRewardTests(unittest.TestCase):
         )
 
         self.assertEqual([campaign.drop.group_id for campaign in campaigns], ["group-2"])
+
+
+class OpenRewardFetchTests(unittest.IsolatedAsyncioTestCase):
+    async def test_fetch_uses_selected_lane_for_unstarted_campaign(self) -> None:
+        now = datetime.now(timezone.utc)
+        group = {
+            "id": "group-1",
+            "unlockRequirements": {
+                "minuteWatchedGoal": 20,
+                "subsGoal": 0,
+                "turboSubsGoal": 0,
+                "eventTriggerGoal": 0,
+            },
+            "categories": [{"id": "10", "displayName": "Game", "slug": "game"}],
+            "rewards": [{"id": "reward-1", "name": "First", "thumbnailImage": {}}],
+        }
+        second = {
+            **group,
+            "id": "group-2",
+            "rewards": [{"id": "reward-2", "name": "Second", "thumbnailImage": {}}],
+        }
+        quest = {
+            "id": "quest-1",
+            "name": "Branching reward",
+            "startsAt": (now - timedelta(hours=1)).isoformat(),
+            "endsAt": (now + timedelta(hours=1)).isoformat(),
+            "isSitewide": True,
+            "image": {"image1xURL": "https://example.test/reward.png"},
+            "game": None,
+            "rewardGroups": [group, second],
+        }
+        available = {"data": {"rewardCampaignsAvailableToUser": [quest]}}
+        progress = {"data": {"currentUser": {"inventory": {
+            "viewerRewardDropCampaignsInProgress": [],
+            "completedRewardCampaigns": [],
+        }}}}
+        tracks = [{"data": {"dropsCampaign": {"id": "quest-1", "rewardGroups": [
+            {"id": "group-1", "track": "track", "lane": "first", "rewards": []},
+            {"id": "group-2", "track": "track", "lane": "second", "rewards": [{
+                "id": "reward-2",
+                "dropDetail": {"badge": {
+                    "setID": "set",
+                    "version": "1",
+                    "title": "Selected badge",
+                    "imageURL": "https://example.test/badge.png",
+                }},
+            }]},
+        ]}}}]
+        selections = {"data": {"trackSelections": [
+            {"track": "track", "lane": "second"},
+        ]}}
+        twitch = SimpleNamespace(
+            gql_request=AsyncMock(side_effect=[available, progress, tracks, selections]),
+            badge_farming=True,
+            settings=SimpleNamespace(
+                completed_badges=set(),
+                skip_unfinishable_drops=False,
+            ),
+            _auth_state=SimpleNamespace(user_id=42),
+            _open_reward_pending={},
+            gui=SimpleNamespace(inv=SimpleNamespace(update_drop=Mock())),
+            print=Mock(),
+            change_state=Mock(),
+        )
+
+        campaigns = await fetch_open_rewards(twitch)
+
+        self.assertEqual([campaign.drop.group_id for campaign in campaigns], ["group-2"])
+        self.assertTrue(campaigns[0].has_free_badge)
+        self.assertEqual(campaigns[0].drop.benefits[0].name, "Selected badge")
 
 
 if __name__ == "__main__":
