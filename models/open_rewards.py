@@ -2,8 +2,9 @@ from __future__ import annotations
 
 from datetime import datetime, timedelta, timezone
 from typing import TYPE_CHECKING, Any
+from urllib.parse import urlsplit
 
-from core.constants import State, URLType
+from core.constants import PriorityMode, State, URLType
 from core.utils import Game, timestamp
 from models.inventory import BaseDrop, DropsCampaign, TimedDrop
 
@@ -18,7 +19,7 @@ OPEN_REWARDS_QUERY = {
     "externalURL aboutURL isSitewide game { id displayName slug boxArtURL } "
     "image { image1xURL } rewardGroups { id unlockRequirements { minuteWatchedGoal "
     "subsGoal turboSubsGoal eventTriggerGoal } categories { id displayName slug boxArtURL } "
-    "rewards { id name thumbnailImage { image1xURL } } } } }",
+    "rewards { id name redemptionURL thumbnailImage { image1xURL } } } } }",
     "variables": {},
 }
 
@@ -275,6 +276,12 @@ class OpenRewardCampaign(DropsCampaign):
         self.sitewide = bool(quest.get("isSitewide"))
         self.requires_drops_enabled = False
         self.requires_offer_check = not self.sitewide
+        self.external_reward = any(
+            (host := urlsplit(str(reward.get("redemptionURL") or "")).hostname)
+            and host != "twitch.tv"
+            and not host.endswith(".twitch.tv")
+            for reward in group.get("rewards") or []
+        )
         self.offer_ids = {self.quest_id, str(progress.get("campaign_id") or "")}
         self.offer_ids.discard("")
         self.allowed_channels = []
@@ -352,6 +359,7 @@ class OpenRewardCampaign(DropsCampaign):
     ) -> bool:
         if (
             not self._twitch.badge_farming
+            or not self.priority_allowed
             or not self.eligible
             or not self.active
             or self.drop.waiting_until is not None
@@ -363,9 +371,18 @@ class OpenRewardCampaign(DropsCampaign):
             return False
         return self.sitewide or bool(self.offer_ids & channel.available_campaign_ids)
 
+    @property
+    def priority_allowed(self) -> bool:
+        return (
+            not self.external_reward
+            or self._twitch.settings.priority_mode is not PriorityMode.PRIORITY_ONLY
+            or any(game.name in self._twitch.settings.priority for game in self.games)
+        )
+
     def can_earn_within(self, stamp: datetime) -> bool:
         return (
             self._twitch.badge_farming
+            and self.priority_allowed
             and self.eligible
             and self._valid
             and self.starts_at < stamp
