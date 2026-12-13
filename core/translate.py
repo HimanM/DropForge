@@ -131,6 +131,7 @@ class GUIInvFilter(TypedDict):
     expired: str
     excluded: str
     finished: str
+    free_badges: str
     refresh: str
 
 
@@ -350,6 +351,7 @@ default_translation: Translation = {
                 "expired": "Expired",
                 "excluded": "Excluded",
                 "finished": "Finished",
+                "free_badges": "Free badges",
                 "refresh": "Refresh",
             },
             "status": {

@@ -1094,7 +1094,8 @@ class ChannelList:
         # game
         game = str(channel.game or '')
         # drops
-        drops = "✔" if channel.drops_enabled else "❌"
+        rewards_enabled = channel.drops_enabled or self._manager._twitch.can_watch(channel)
+        drops = "✔" if rewards_enabled else "❌"
         # viewers
         viewers = ''
         if channel.viewers is not None:
@@ -1292,6 +1293,7 @@ class InventoryOverview:
             "expired": IntVar(master, 0),
             "excluded": IntVar(master, 0),
             "finished": IntVar(master, 0),
+            "free_badges": IntVar(master, 0),
         }
         manager.tabs.add_view_event(self._on_tab_switched)
         # Filtering options
@@ -1344,6 +1346,14 @@ class InventoryOverview:
             text=_("gui", "inventory", "filter", "finished"),
             padding=(0, 0, LABEL_SPACING, 0),
         ).grid(column=(icolumn := icolumn + 1), row=0)
+        ttk.Checkbutton(
+            filter_frame, variable=self._filters["free_badges"]
+        ).grid(column=(icolumn := icolumn + 1), row=0)
+        ttk.Label(
+            filter_frame,
+            text=_("gui", "inventory", "filter", "free_badges"),
+            padding=(0, 0, LABEL_SPACING, 0),
+        ).grid(column=(icolumn := icolumn + 1), row=0)
         ttk.Button(
             filter_frame, text=_("gui", "inventory", "filter", "refresh"), command=self.refresh
         ).grid(column=(icolumn := icolumn + 1), row=0)
@@ -1379,6 +1389,7 @@ class InventoryOverview:
         excluded = bool(self._filters["excluded"].get())
         upcoming = bool(self._filters["upcoming"].get())
         finished = bool(self._filters["finished"].get())
+        free_badges = bool(self._filters["free_badges"].get())
         priority_only = self._settings.priority_mode is PriorityMode.PRIORITY_ONLY
         if (
             campaign.required_minutes > 0  # don't show sub-only campaigns
@@ -1391,6 +1402,7 @@ class InventoryOverview:
                 )
             )
             and (finished or not campaign.finished)
+            and (not free_badges or campaign.has_free_badge)
         ):
             frame.grid()
         else:
