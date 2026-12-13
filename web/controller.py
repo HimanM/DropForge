@@ -230,6 +230,7 @@ class MinerController:
             "campaigns": [],
             "websockets": [],
             "settings": {},
+            "predictions": [],
             "notifications": self.notifier.snapshot() if self.notifier is not None else {},
             "selected_channel_id": None,
             "logs": [],

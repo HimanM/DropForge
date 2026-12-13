@@ -83,6 +83,7 @@ class WebStateTests(unittest.TestCase):
 
         self.assertEqual(snapshot["status"], "Stopped")
         self.assertEqual(snapshot["campaigns"], [])
+        self.assertEqual(snapshot["predictions"], [])
         self.assertEqual(snapshot["login"]["activation_url"], "")
         self.assertEqual(snapshot["login"]["user_code"], "")
 
