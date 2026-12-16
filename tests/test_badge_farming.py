@@ -1,9 +1,10 @@
 import unittest
 from datetime import datetime, timedelta, timezone
 from types import SimpleNamespace
+from unittest.mock import Mock
 
 from core.constants import State
-from models.inventory import DropsCampaign
+from models.inventory import DropsCampaign, TimedDrop
 from network.twitch import Twitch
 from web.manager import WebManager
 
@@ -12,9 +13,11 @@ def _stamp(value: datetime) -> str:
     return value.strftime("%Y-%m-%dT%H:%M:%S.%fZ")
 
 
-def _drop(drop_id: str, distribution: str, minutes: int) -> dict:
+def _drop(
+    drop_id: str, distribution: str, minutes: int, current_minutes: int | None = None
+) -> dict:
     now = datetime.now(timezone.utc)
-    return {
+    drop = {
         "id": drop_id,
         "name": drop_id,
         "benefitEdges": [{"benefit": {
@@ -28,6 +31,13 @@ def _drop(drop_id: str, distribution: str, minutes: int) -> dict:
         "requiredMinutesWatched": minutes,
         "preconditionDrops": [],
     }
+    if current_minutes is not None:
+        drop["self"] = {
+            "dropInstanceID": None,
+            "isClaimed": False,
+            "currentMinutesWatched": current_minutes,
+        }
+    return drop
 
 
 def _campaign(twitch: SimpleNamespace) -> DropsCampaign:
@@ -94,6 +104,37 @@ class BadgeFarmingTests(unittest.TestCase):
         watch = campaign.get_drop("watch-badge")
         assert watch is not None
         self.assertTrue(watch.is_claimed)
+
+    def test_incomplete_server_progress_repairs_speculative_badge_completion(self) -> None:
+        self.twitch.settings.completed_badges.add("watch-badge")
+        self.twitch.settings.alter = Mock()
+        campaign = _campaign(self.twitch)
+        campaign.timed_drops["watch-badge"] = TimedDrop(
+            campaign, _drop("watch-badge", "BADGE", 60, 57), {}
+        )
+        watch = campaign.get_drop("watch-badge")
+        assert watch is not None
+
+        self.assertFalse(watch.is_claimed)
+        self.assertEqual(watch.real_current_minutes, 57)
+        self.assertNotIn("watch-badge", self.twitch.settings.completed_badges)
+        self.twitch.settings.alter.assert_called_once_with()
+
+    def test_estimated_badge_completion_waits_for_server_confirmation(self) -> None:
+        campaign = _campaign(self.twitch)
+        campaign.timed_drops["watch-badge"] = TimedDrop(
+            campaign, _drop("watch-badge", "BADGE", 60, 59), {}
+        )
+        watch = campaign.get_drop("watch-badge")
+        assert watch is not None
+        states: list[State] = []
+        self.twitch.change_state = states.append
+
+        watch._bump_minutes(None)
+
+        self.assertFalse(watch.is_claimed)
+        self.assertNotIn("watch-badge", self.twitch.settings.completed_badges)
+        self.assertEqual(states, [State.INVENTORY_FETCH])
 
     def test_web_snapshot_marks_only_positive_time_badges_as_free(self) -> None:
         campaign = _campaign(self.twitch)

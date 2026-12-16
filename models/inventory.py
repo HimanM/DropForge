@@ -220,13 +220,19 @@ class TimedDrop(BaseDrop):
         self, campaign: DropsCampaign, data: JsonType, claimed_benefits: dict[str, datetime]
     ):
         super().__init__(campaign, data, claimed_benefits)
+        has_server_progress = "self" in data
         self.real_current_minutes: int = (
-            "self" in data and data["self"]["currentMinutesWatched"] or 0
+            has_server_progress and data["self"]["currentMinutesWatched"] or 0
         )
         self.required_minutes: int = data["requiredMinutesWatched"]
         self.extra_current_minutes: int = 0
         if self.is_free_badge and self.id in self._twitch.settings.completed_badges:
-            self.is_claimed = True
+            if has_server_progress and self.real_current_minutes < self.required_minutes:
+                # Repair badges that older versions completed from estimated watch time.
+                self._twitch.settings.completed_badges.discard(self.id)
+                self._twitch.settings.alter()
+            else:
+                self.is_claimed = True
         if self.is_claimed:
             # claimed drops may report inconsistent current minutes, so we need to overwrite them
             self.real_current_minutes = self.required_minutes
@@ -334,8 +340,8 @@ class TimedDrop(BaseDrop):
         if self.can_earn(channel):
             self.extra_current_minutes += 1
             if self.is_free_badge and self.current_minutes >= self.required_minutes:
-                self._twitch.mark_badge_complete(self)
                 self._on_state_changed()
+                self._twitch.change_state(State.INVENTORY_FETCH)
                 return False
             self._on_state_changed()
             if self.extra_current_minutes >= MAX_EXTRA_MINUTES:
